@@ -1,0 +1,6 @@
+{
+  "name": "Vortex — Team Vortex AI",
+  "description": "Flagship futuristic AI chatbot by Team Vortex featuring 3D vortex visuals, live Google Search grounding, AI image generation, multimodal analysis, voice interaction, and a pro code canvas.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
