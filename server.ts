@@ -1029,6 +1029,28 @@ async function startServer() {
     res.json({ ok: true, service: 'vortex-server' });
   });
 
+  app.get('/api/client-info', (req: Request, res: Response) => {
+    const rawForwarded = req.headers['x-forwarded-port'];
+    const forwardedCandidate = Array.isArray(rawForwarded) ? rawForwarded[0] : rawForwarded;
+    const firstPortToken =
+      typeof forwardedCandidate === 'string' ? forwardedCandidate.split(',')[0]?.trim() : '';
+    const parsedForwarded =
+      /^\d{1,5}$/.test(firstPortToken) &&
+      Number(firstPortToken) >= 1 &&
+      Number(firstPortToken) <= 65535
+        ? firstPortToken
+        : '';
+    const socketPort =
+      typeof req.socket?.remotePort === 'number' &&
+      req.socket.remotePort >= 1 &&
+      req.socket.remotePort <= 65535
+        ? String(req.socket.remotePort)
+        : '';
+    const port = parsedForwarded || socketPort || '443';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ port });
+  });
+
   app.post('/api/chat', async (req: Request, res: Response) => {
     const {
       messages,
