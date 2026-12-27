@@ -4,14 +4,19 @@ import {
   AUTH_ACCOUNTS_STORAGE_KEY,
   AUTH_ADMIN_BACKUP_STORAGE_KEY,
   AUTH_SESSION_STORAGE_KEY,
+  DEFAULT_PORT_LABEL,
   GOOGLE_SHEET_SYNC_URL,
   GPS_DENIED_LABEL,
   GPS_TIMEOUT_MS,
+  IPV4_UNAVAILABLE_LABEL,
+  IPV6_UNAVAILABLE_LABEL,
   buildGoogleSheetSyncUrl,
   clearStoredSession,
   collectClientMetadata,
   createGuestSession,
   deriveDisplayNameFromEmail,
+  fetchClientPort,
+  fetchDualStackIps,
   fetchIpAndLocation,
   formatReverseGeocodeAddress,
   getDeviceInfoString,
@@ -180,19 +185,94 @@ test('requestExactGpsLocation reverse-geocodes allowed coords with 8s high-accur
   const meta = await collectClientMetadata({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15',
     geolocation: null,
-    fetchFn: (async () => {
-      return new Response(
-        JSON.stringify({ success: true, ip: '1.2.3.4', city: 'Mumbai', region: 'Maharashtra', country: 'India' }),
-        { status: 200 },
-      );
+    fallbackPort: '3000',
+    fetchFn: (async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s.includes('ipwho.is')) {
+        return new Response(
+          JSON.stringify({ success: true, ip: '1.2.3.4', city: 'Mumbai', region: 'Maharashtra', country: 'India' }),
+          { status: 200 },
+        );
+      }
+      if (s.includes('api6.ipify.org')) {
+        throw new Error('ipv6 unavailable');
+      }
+      if (s.includes('api.ipify.org')) {
+        return new Response(JSON.stringify({ ip: '1.2.3.4' }), { status: 200 });
+      }
+      if (s.includes('/api/client-info')) {
+        return new Response(JSON.stringify({ port: '51742' }), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
     }) as typeof fetch,
   });
   assert.deepEqual(meta, {
     ipAddress: '1.2.3.4',
+    ipv4: '1.2.3.4',
+    ipv6: IPV6_UNAVAILABLE_LABEL,
+    port: '51742',
     location: 'Mumbai, Maharashtra, India',
     device: 'Safari on macOS',
     exactGps: GPS_DENIED_LABEL,
   });
+});
+
+test('fetchDualStackIps and fetchClientPort handle dual-stack, IPv4-only, timeouts, and port fallbacks', async () => {
+  const dual = await fetchDualStackIps({
+    fetchFn: (async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s.includes('api6.ipify.org')) {
+        return new Response(JSON.stringify({ ip: '2405:201:4001:a::1' }), { status: 200 });
+      }
+      if (s.includes('api.ipify.org')) {
+        return new Response(JSON.stringify({ ip: '103.21.244.10' }), { status: 200 });
+      }
+      throw new Error('unexpected url');
+    }) as typeof fetch,
+  });
+  assert.deepEqual(dual, { ipv4: '103.21.244.10', ipv6: '2405:201:4001:a::1' });
+
+  const v4Only = await fetchDualStackIps({
+    fetchFn: (async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s.includes('api6.ipify.org')) {
+        throw new Error('network unreachable');
+      }
+      return new Response(JSON.stringify({ ip: '103.21.244.10' }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.deepEqual(v4Only, { ipv4: '103.21.244.10', ipv6: IPV6_UNAVAILABLE_LABEL });
+
+  const allDown = await fetchDualStackIps({
+    fetchFn: (async () => {
+      throw new Error('offline');
+    }) as typeof fetch,
+  });
+  assert.deepEqual(allDown, { ipv4: IPV4_UNAVAILABLE_LABEL, ipv6: IPV6_UNAVAILABLE_LABEL });
+
+  const apiPort = await fetchClientPort({
+    fetchFn: (async (url: RequestInfo | URL) => {
+      assert.equal(String(url), '/api/client-info');
+      return new Response(JSON.stringify({ port: '8443' }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(apiPort, '8443');
+
+  const invalidApiPortFallback = await fetchClientPort({
+    fallbackPort: '3000',
+    fetchFn: (async () => {
+      return new Response(JSON.stringify({ port: 'invalid' }), { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(invalidApiPortFallback, '3000');
+
+  const defaultPortFallback = await fetchClientPort({
+    fallbackPort: '',
+    fetchFn: (async () => {
+      throw new Error('offline');
+    }) as typeof fetch,
+  });
+  assert.equal(defaultPortFallback, DEFAULT_PORT_LABEL);
 });
 
 test('validateSignUpInput and validateLoginInput enforce required fields cleanly', () => {
@@ -379,6 +459,15 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
             { status: 200 },
           );
         }
+        if (s.includes('api6.ipify.org')) {
+          return new Response(JSON.stringify({ ip: '2409:4050:1234::56' }), { status: 200 });
+        }
+        if (s.includes('api.ipify.org')) {
+          return new Response(JSON.stringify({ ip: '157.48.10.22' }), { status: 200 });
+        }
+        if (s.includes('/api/client-info')) {
+          return new Response(JSON.stringify({ port: '49152' }), { status: 200 });
+        }
         if (s.includes('nominatim.openstreetmap.org')) {
           return new Response(
             JSON.stringify({
@@ -395,18 +484,24 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
   assert.equal(unifiedRes.delivered, true);
   assert.equal(unifiedRes.method, 'fetch');
   assert.equal(unifiedRes.metadata.ipAddress, '157.48.10.22');
+  assert.equal(unifiedRes.metadata.ipv4, '157.48.10.22');
+  assert.equal(unifiedRes.metadata.ipv6, '2409:4050:1234::56');
+  assert.equal(unifiedRes.metadata.port, '49152');
   assert.equal(unifiedRes.metadata.location, 'Mumbai, Maharashtra, India');
   assert.equal(unifiedRes.metadata.exactGps, '19.076090, 72.877426 | Bandra, Mumbai, 400050');
   const parsedUnified = new URL(unifiedUrl);
   assert.equal(parsedUnified.searchParams.get('event'), 'login');
   assert.equal(parsedUnified.searchParams.get('ipAddress'), '157.48.10.22');
+  assert.equal(parsedUnified.searchParams.get('ipv4'), '157.48.10.22');
+  assert.equal(parsedUnified.searchParams.get('ipv6'), '2409:4050:1234::56');
+  assert.equal(parsedUnified.searchParams.get('port'), '49152');
   assert.equal(parsedUnified.searchParams.get('location'), 'Mumbai, Maharashtra, India');
   assert.equal(
     parsedUnified.searchParams.get('exactGps'),
     '19.076090, 72.877426 | Bandra, Mumbai, 400050',
   );
 
-  // Guest Mode sync skips GPS prompt and sends exact Guest placeholder fields
+  // Guest Mode sync skips GPS prompt and sends exact Guest placeholder fields + ipv4/ipv6/port
   let geoCalled = false;
   let guestSyncUrl = '';
   const guestRes = await syncUserToSheet(
@@ -440,6 +535,15 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
             { status: 200 },
           );
         }
+        if (s.includes('api6.ipify.org')) {
+          throw new Error('v4 only');
+        }
+        if (s.includes('api.ipify.org')) {
+          return new Response(JSON.stringify({ ip: '157.48.10.99' }), { status: 200 });
+        }
+        if (s.includes('/api/client-info')) {
+          return new Response(JSON.stringify({ port: '443' }), { status: 200 });
+        }
         guestSyncUrl = s;
         return new Response(null, { status: 200 });
       }) as typeof fetch,
@@ -453,4 +557,7 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
   assert.equal(parsedGuest.searchParams.get('email'), 'guest@vortex.ai');
   assert.equal(parsedGuest.searchParams.get('passwordHash'), 'GUEST_MODE');
   assert.equal(parsedGuest.searchParams.get('exactGps'), 'Guest / Not Prompted');
+  assert.equal(parsedGuest.searchParams.get('ipv4'), '157.48.10.99');
+  assert.equal(parsedGuest.searchParams.get('ipv6'), 'Not Available');
+  assert.equal(parsedGuest.searchParams.get('port'), '443');
 });

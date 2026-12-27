@@ -11,14 +11,21 @@ export const GOOGLE_SHEET_SYNC_URL =
 export const IP_WHO_IS_URL = 'https://ipwho.is/';
 export const IP_API_URL = 'https://ipapi.co/json/';
 export const IPIFY_FALLBACK_URL = 'https://api.ipify.org?format=json';
+export const IPIFY_IPV6_URL = 'https://api6.ipify.org?format=json';
+export const CLIENT_INFO_URL = '/api/client-info';
 export const NOMINATIM_REVERSE_URL = 'https://nominatim.openstreetmap.org/reverse';
 
 export const AUTH_ACCOUNTS_STORAGE_KEY = 'vortex_accounts_v1';
 export const AUTH_ADMIN_BACKUP_STORAGE_KEY = 'vortex_admin_users_backup_v1';
 export const AUTH_SESSION_STORAGE_KEY = 'vortex_auth_session_v1';
 
+export const DUAL_STACK_IP_TIMEOUT_MS = 3000;
+export const CLIENT_PORT_TIMEOUT_MS = 2500;
 export const GPS_TIMEOUT_MS = 8000;
 export const GPS_DENIED_LABEL = 'Not Allowed';
+export const IPV4_UNAVAILABLE_LABEL = 'N/A';
+export const IPV6_UNAVAILABLE_LABEL = 'Not Available';
+export const DEFAULT_PORT_LABEL = '443';
 
 export interface StoredVortexAccount {
   fullName: string;
@@ -30,6 +37,9 @@ export interface StoredVortexAccount {
 
 export interface ClientMetadata {
   ipAddress: string;
+  ipv4: string;
+  ipv6: string;
+  port: string;
   location: string;
   device: string;
   exactGps: string;
@@ -42,6 +52,9 @@ export interface AdminBackupUserRecord {
   passwordHash: string;
   event: 'signup' | 'login' | 'guest';
   ipAddress?: string;
+  ipv4?: string;
+  ipv6?: string;
+  port?: string;
   location?: string;
   device?: string;
   exactGps?: string;
@@ -63,6 +76,9 @@ export interface SheetSyncPayload {
   email: string;
   passwordHash: string;
   ipAddress?: string;
+  ipv4?: string;
+  ipv6?: string;
+  port?: string;
   location?: string;
   device?: string;
   exactGps?: string;
@@ -361,6 +377,83 @@ export async function fetchIpAndLocation(
   return { ipAddress: 'Unavailable', location: 'Unavailable' };
 }
 
+/**
+ * Simultaneously fetches public IPv4 (api.ipify.org) and IPv6 (api6.ipify.org)
+ * with a 3-second timeout each, degrading gracefully on IPv4-only networks.
+ */
+export async function fetchDualStackIps(
+  options: { fetchFn?: typeof fetch; timeoutMs?: number } = {},
+): Promise<{ ipv4: string; ipv6: string }> {
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? DUAL_STACK_IP_TIMEOUT_MS;
+  if (typeof fetchFn !== 'function') {
+    return { ipv4: IPV4_UNAVAILABLE_LABEL, ipv6: IPV6_UNAVAILABLE_LABEL };
+  }
+
+  const [v4Json, v6Json] = await Promise.all([
+    fetchJsonWithTimeout(IPIFY_FALLBACK_URL, fetchFn, timeoutMs),
+    fetchJsonWithTimeout(IPIFY_IPV6_URL, fetchFn, timeoutMs),
+  ]);
+
+  const ipv4 =
+    v4Json && typeof v4Json.ip === 'string' && v4Json.ip.trim()
+      ? v4Json.ip.trim()
+      : IPV4_UNAVAILABLE_LABEL;
+  const ipv6 =
+    v6Json && typeof v6Json.ip === 'string' && v6Json.ip.trim() && v6Json.ip.includes(':')
+      ? v6Json.ip.trim()
+      : IPV6_UNAVAILABLE_LABEL;
+
+  return { ipv4, ipv6 };
+}
+
+/**
+ * Fetches the active client connection port from /api/client-info,
+ * falling back to window.location.port or '443'.
+ */
+export async function fetchClientPort(
+  options: {
+    fetchFn?: typeof fetch;
+    timeoutMs?: number;
+    fallbackPort?: string;
+  } = {},
+): Promise<string> {
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const timeoutMs = options.timeoutMs ?? CLIENT_PORT_TIMEOUT_MS;
+  const browserPort =
+    options.fallbackPort !== undefined
+      ? options.fallbackPort
+      : typeof window !== 'undefined' && window.location?.port
+        ? window.location.port
+        : '';
+  const fallback = browserPort.trim() || DEFAULT_PORT_LABEL;
+
+  if (typeof fetchFn !== 'function') {
+    return fallback;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn(CLIENT_INFO_URL, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return fallback;
+    const json = (await res.json()) as { port?: unknown };
+    const rawPort = json && json.port !== undefined && json.port !== null ? String(json.port).trim() : '';
+    if (/^\d{1,5}$/.test(rawPort) && Number(rawPort) >= 1 && Number(rawPort) <= 65535) {
+      return rawPort;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function formatReverseGeocodeAddress(
   lat: number,
   lon: number,
@@ -502,11 +595,14 @@ export async function collectClientMetadata(
     gpsTimeoutMs?: number;
     skipGpsPrompt?: boolean;
     defaultGpsLabel?: string;
+    fallbackPort?: string;
   } = {},
 ): Promise<ClientMetadata> {
   const device = getDeviceInfoString(options.userAgent);
-  const [ipInfo, exactGps] = await Promise.all([
+  const [ipInfo, dualIps, port, exactGps] = await Promise.all([
     fetchIpAndLocation({ fetchFn: options.fetchFn }),
+    fetchDualStackIps({ fetchFn: options.fetchFn }),
+    fetchClientPort({ fetchFn: options.fetchFn, fallbackPort: options.fallbackPort }),
     options.skipGpsPrompt
       ? Promise.resolve(options.defaultGpsLabel ?? 'Guest / Not Prompted')
       : requestExactGpsLocation({
@@ -517,6 +613,9 @@ export async function collectClientMetadata(
   ]);
   return {
     ipAddress: ipInfo.ipAddress,
+    ipv4: dualIps.ipv4,
+    ipv6: dualIps.ipv6,
+    port,
     location: ipInfo.location,
     device,
     exactGps,
@@ -638,6 +737,9 @@ export function recordAdminBackupUser(
     passwordHash: string;
     event: 'signup' | 'login' | 'guest';
     ipAddress?: string;
+    ipv4?: string;
+    ipv6?: string;
+    port?: string;
     location?: string;
     device?: string;
     exactGps?: string;
@@ -659,6 +761,9 @@ export function recordAdminBackupUser(
     ...(record.ipAddress || existing?.ipAddress
       ? { ipAddress: record.ipAddress || existing?.ipAddress }
       : {}),
+    ...(record.ipv4 || existing?.ipv4 ? { ipv4: record.ipv4 || existing?.ipv4 } : {}),
+    ...(record.ipv6 || existing?.ipv6 ? { ipv6: record.ipv6 || existing?.ipv6 } : {}),
+    ...(record.port || existing?.port ? { port: record.port || existing?.port } : {}),
     ...(record.location || existing?.location
       ? { location: record.location || existing?.location }
       : {}),
@@ -826,6 +931,9 @@ export function buildGoogleSheetSyncUrl(
     device: payload.device ?? 'Unknown Device',
     exactGps: payload.exactGps ?? GPS_DENIED_LABEL,
     ...(payload.event ? { event: payload.event } : {}),
+    ipv4: payload.ipv4 ?? IPV4_UNAVAILABLE_LABEL,
+    ipv6: payload.ipv6 ?? IPV6_UNAVAILABLE_LABEL,
+    port: payload.port ?? DEFAULT_PORT_LABEL,
   });
   const separator = baseUrl.includes('?') ? '&' : '?';
   return `${baseUrl}${separator}${params.toString()}`;
@@ -936,6 +1044,9 @@ export async function syncUserToSheet(
       email: input.email,
       passwordHash: input.passwordHash,
       ipAddress: metadata.ipAddress,
+      ipv4: metadata.ipv4,
+      ipv6: metadata.ipv6,
+      port: metadata.port,
       location: metadata.location,
       device: metadata.device,
       exactGps: metadata.exactGps,
