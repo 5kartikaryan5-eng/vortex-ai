@@ -8,25 +8,26 @@ import type {
 } from '../types/chat';
 
 const IMAGE_INTENT_PATTERNS = [
-  /^(?:please\s+|kindly\s+|can\s+you\s+|could\s+you\s+)?(?:draw|paint|sketch|illustrate|render|visualize|imagine)\b/i,
-  /\b(?:generate|gen|create|make|design|produce|imagine|craft|build|draw|paint|sketch)\s+(?!(?:an?\s+|me\s+an?\s+)?(?:app|website|site|webpage|page|component|script|code|function|program|api|backend|server|database|quiz|flashcards|notes|summary|essay|story|poem|email|letter|list|table|plan|roadmap|schedule|routine|recipe|slide|presentation|video|videos|vid|vdio|vedio|clip|clips|reel|reels|movie|animation)\b)(?:[a-z0-9':-]+\s+){0,6}(?:ai\s+)?(?:image|images|img|imgs|imge|iamge|picture|pictures|photo|photos|foto|photograph|pic|pics|pik|portrait|illustration|artwork|art|drawing|sketch|poster|wallpaper|logo|logos|icon|sticker|mascot|emblem|badge|cover|flyer|graphic|diagram|infographic|concept\s+art|avatar|render|scene|thumbnail|banner)\b(?!\s*(?:gallery|uploader|upload|viewer|editor|picker|slider|carousel|component|library|api|format|compression|processing|recognition|detection|classifier|model|tutorial|guide|generator|app|website|page))/i,
-  /\b(?:show|send|give)\s+me\s+(?:[a-z0-9':-]+\s+){0,5}(?:image|images|img|picture|photo|foto|photograph|pic|wallpaper|logo|poster|artwork|drawing|illustration|icon|banner|thumbnail)\s+(?:of|for)\b/i,
-  /\b(?:image|img|picture|photo|foto|photograph|pic|artwork|illustration|drawing|wallpaper|logo|poster|thumbnail|banner|icon)\s+(?:of|for)\b/i,
+  /^(?:(?:hey|hi|hello|yo|bro|bhai|yaar|yr|vortex|please|pls|plz|kindly|just|now|can\s+(?:you|u)|could\s+(?:you|u)|would\s+(?:you|u))\s+)*(?:draw|paint|sketch|illustrate|render|visualize|imagine)\b/i,
+  /\b(?:generate|genrate|gnerate|generat|gen|create|crete|craete|make|mak|design|produce|imagine|craft|build|draw|paint|sketch)\s+(?!(?:an?\s+|me\s+an?\s+)?(?:app|website|site|webpage|page|component|script|code|function|program|api|backend|server|database|quiz|flashcards|notes|summary|essay|story|poem|email|letter|list|table|plan|roadmap|schedule|routine|recipe|slide|presentation|video|videos|vid|vdio|vedio|clip|clips|reel|reels|movie|animation)\b)(?:[a-z0-9':-]+\s+){0,6}(?:ai\s+)?(?:image|images|img|imgs|imge|iamge|picture|pictures|pictur|pictr|photo|photos|phto|foto|photograph|pic|pics|pik|portrait|illustration|artwork|art|drawing|sketch|painting|poster|wallpaper|logo|logos|icon|sticker|mascot|emblem|badge|cover|flyer|graphic|diagram|infographic|concept\s+art|avatar|dp|pfp|selfie|headshot|cartoon|anime|meme|render|scene|thumbnail|banner)\b(?!\s*(?:gallery|uploader|upload|viewer|editor|picker|slider|carousel|component|library|api|format|compression|processing|recognition|detection|classifier|model|tutorial|guide|generator|app|website|page))/i,
+  /\b(?:show|send|give)\s+me\s+(?:[a-z0-9':-]+\s+){0,5}(?:image|images|img|imge|iamge|picture|pictur|photo|phto|foto|photograph|pic|pik|wallpaper|logo|poster|artwork|drawing|painting|cartoon|anime|illustration|icon|avatar|dp|pfp|banner|thumbnail)\s+(?:of|for)\b/i,
+  /\b(?:image|img|imge|iamge|picture|pictur|photo|phto|foto|photograph|pic|pik|artwork|illustration|drawing|painting|cartoon|anime|wallpaper|logo|poster|thumbnail|banner|icon|dp|pfp)\s+(?:of|for)\b/i,
+  /^(?!.*\b(?:what|how|why|when|where|who|which|explain|define|describe|summarize|compare|tutorial|guide|format|size|resolution|quality|ratio|upload|uploader|gallery|viewer|editor|picker|slider|carousel|component|library|api|code|script|html|css|react|python|compression|processing|recognition|detection|classifier|model|metadata|exif|file|error|bug|issue|fix|solve|read|translate|transcribe|analyze|analyse|in\s+canva|in\s+photoshop|in\s+figma)\b)(?!(?:this|that|the|my|your|his|her|our|their|a|an|one)\s+)(?:[a-z0-9'.-]+\s+){1,6}(?:image|img|imge|iamge|photo|phto|foto|photograph|pic|pik|portrait|wallpaper|logo|poster|thumbnail|banner|drawing|sketch|painting|cartoon|anime|artwork|avatar|dp|pfp)\s*[.!?]*$/i,
   /(?:तस्वीर|चित्र|इमेज|फोटो|वॉलपेपर|लोगो|पोस्टर)\s*(?:बनाओ|बनाएं|जनरेट|दिखाओ|करो)/i,
-  /\b(?:ek\s+|meri\s+|koi\s+)?(?:[a-z0-9\s]{0,36}\s+)?(?:image|img|photo|foto|pic|tasveer|wallpaper|logo|art|poster|banner|thumbnail|drawing)\s+(?:banao|banado|bana\s+do|generate\s+karo|dikhao|create\s+karo)\b/i,
-  /\b(?:banao|banado|bana\s+do)\s+(?:ek\s+)?(?:image|img|photo|foto|pic|tasveer|wallpaper|logo|art|poster|banner|thumbnail|drawing)\b/i,
+  /\b(?:ek\s+|meri\s+|koi\s+)?(?:[a-z0-9\s]{0,36}\s+)?(?:image|img|photo|foto|pic|tasveer|wallpaper|logo|art|poster|banner|thumbnail|drawing|dp|cartoon|anime)\s+(?:banao|banado|bana\s+do|generate\s+karo|dikhao|create\s+karo)\b/i,
+  /\b(?:banao|banado|bana\s+do)\s+(?:ek\s+)?(?:image|img|photo|foto|pic|tasveer|wallpaper|logo|art|poster|banner|thumbnail|drawing|dp|cartoon|anime)\b/i,
 ];
 
 const NON_IMAGE_EXPLANATION_PATTERN =
-  /^(?:explain|what\s+(?:is|are)|how\s+(?:to|does|do)|why\s+(?:does|do|is)|define|summarize|compare|list|describe)\b/i;
+  /^(?:explain|what\s+(?:is|are|was|were)|how\s+(?:to|does|do|can|did)|why\s+(?:does|do|is|are)|define|summarize|compare|list|describe|solve|read|transcribe|translate|identify|analyze|analyse)\b/i;
 
 const IMAGE_EDIT_INTENT_PATTERNS = [
-  /^(?:please\s+|kindly\s+|can\s+you\s+|could\s+you\s+)?(?:edit|modify|restyle|retouch|transform|remake|recreate|photoshop|enhance|colorize|stylize|cartoonify|cartoonize|convert|turn)\b/i,
-  /\b(?:edit|modify|restyle|retouch|transform|change|replace|swap|remove|erase|delete)\s+(?:this|the|my|his|her|its)?\s*(?:photo|image|pic|picture|portrait|background|sky|outfit|clothes|dress|shirt|hair|face|lighting|style|scene|weather|color|colour)\b/i,
+  /^(?:(?:hey|hi|hello|yo|bro|bhai|yaar|yr|vortex|please|pls|plz|kindly|just|now|can\s+(?:you|u)|could\s+(?:you|u)|would\s+(?:you|u))\s+)*(?:edit|modify|restyle|retouch|transform|remake|recreate|photoshop|enhance|colorize|stylize|cartoonify|cartoonize|convert|turn)\b/i,
+  /\b(?:edit|modify|restyle|retouch|transform|change|replace|swap|remove|erase|delete)\s+(?:this|the|my|his|her|its)?\s*(?:photo|image|img|pic|pik|picture|portrait|background|sky|outfit|clothes|dress|shirt|hair|face|lighting|style|scene|weather|color|colour)\b/i,
   /\b(?:change|replace|swap|switch)\s+(?:the\s+|my\s+|its\s+)?(?:background|bg|backdrop|sky|scene|outfit|clothes|shirt|dress|jacket|hair|style)\s+(?:to|into|with|for)\b/i,
   /\b(?:add|put|place|give|wear)\s+(?:a|an|some|the|me|him|her|them|it)?\s*[a-z0-9\s-]{1,30}?(?:sunglasses|glasses|shades|hat|cap|crown|suit|jacket|helmet|beard|mustache|snow|rain|fire|wings|neon|halo|background|effect|filter)\b/i,
-  /\b(?:make|turn|convert)\s+(?:it|this|me|him|her|them|the\s+(?:photo|image|pic|portrait))\s+(?:look\s+like\s+|into\s+)?(?:a\s+|an\s+)?(?:cyberpunk|anime|cartoon|ghibli|pixar|oil\s+painting|watercolor|pencil\s+sketch|3d\s+render|cinematic|vintage|retro|futuristic|noir|snowy|winter|beach|space|royalty|superhero)\b/i,
-  /\b(?:make|turn)\s+(?:the|this|my|its)\s+(?:background|bg|sky|photo|image|pic|picture|portrait|hair|clothes|outfit|shirt|dress|jacket|lighting|colou?rs?|scene|weather)\b/i,
+  /\b(?:make|turn|convert)\s+(?:it|this|me|him|her|them|the\s+(?:photo|image|img|pic|portrait))\s+(?:look\s+like\s+|into\s+)?(?:a\s+|an\s+)?(?:cyberpunk|anime|cartoon|ghibli|pixar|oil\s+painting|watercolor|pencil\s+sketch|3d\s+render|cinematic|vintage|retro|futuristic|noir|snowy|winter|beach|space|royalty|superhero)\b/i,
+  /\b(?:make|turn)\s+(?:the|this|my|its)\s+(?:background|bg|sky|photo|image|img|pic|picture|portrait|hair|clothes|outfit|shirt|dress|jacket|lighting|colou?rs?|scene|weather)\b/i,
   /\b(?:remove|erase)\s+(?:the\s+)?[a-z0-9\s-]{1,28}\b/i,
   /\b(?:in|into)\s+(?:a|an)?\s*(?:cyberpunk|anime|ghibli|cartoon|sketch|oil\s+painting|snowy|winter|neon|futuristic)\s*(?:style|aesthetic|look|theme|setting|world|background)\b/i,
   /\b(?:badlo|badal\s+do|badal\s+de|edit\s+karo|change\s+karo|change\s+kar\s+do|laga\s+do|lagao|hata\s+do|hatao|pehna\s+do|pehnado|restyle\s+karo|banao)\b/i,
@@ -53,21 +54,45 @@ export function detectImageEditIntent(
   ) {
     return false;
   }
-  return IMAGE_EDIT_INTENT_PATTERNS.some((pattern) => pattern.test(trimmed));
+  return (
+    IMAGE_EDIT_INTENT_PATTERNS.some((pattern) => pattern.test(trimmed)) ||
+    (!NON_IMAGE_EXPLANATION_PATTERN.test(trimmed) &&
+      IMAGE_INTENT_PATTERNS.some((pattern) => pattern.test(trimmed)))
+  );
 }
 
 const VIDEO_INTENT_PATTERNS = [
-  /^(?:please\s+|kindly\s+|can\s+you\s+|could\s+you\s+)?animate\b/i,
-  /\b(?:generate|gen|create|make|render|produce|animate|build|craft)\s+(?!(?:an?\s+|me\s+an?\s+)?(?:app|website|site|webpage|page|component|script|code|function|program|api|backend|server|database|summary|essay|notes|plan|tutorial|guide)\b)(?:[a-z0-9':-]+\s+){0,6}(?:ai\s+)?(?:video|videos|vid|vdio|vedio|short\s+clip|clip|clips|movie|animation|reel|reels)\b(?!\s*(?:player|editor|compressor|codec|compression|uploader|upload|downloader|gallery|library|streaming|platform|tutorial|guide|script|summary|transcript|generator|app|website|page))/i,
-  /\b(?:show|send|give)\s+me\s+(?:[a-z0-9':-]+\s+){0,5}(?:video|videos|vid|vdio|vedio|short\s+clip|clip|animation|reel)\s+(?:of|about|for|on|showing)\b/i,
-  /\b(?:video|vid|vdio|vedio|short\s+clip|clip|reel|animation)\s+(?:of|about|for|on|showing)\b/i,
+  /^(?:(?:hey|hi|hello|yo|bro|bhai|yaar|yr|vortex|please|pls|plz|kindly|just|now|can\s+(?:you|u)|could\s+(?:you|u)|would\s+(?:you|u))\s+)*(?:animate|animte)\b/i,
+  /\b(?:generate|genrate|gnerate|gen|create|crete|craete|make|mak|render|produce|animate|animte|build|craft)\s+(?!(?:an?\s+|me\s+an?\s+)?(?:app|website|site|webpage|page|component|script|code|function|program|api|backend|server|database|summary|essay|notes|plan|tutorial|guide)\b)(?:[a-z0-9':-]+\s+){0,6}(?:ai\s+|3d\s+|2d\s+)?(?:video|videos|vid|vdio|vedio|vidio|short\s+clip|clip|clips|movie|animation|animtion|reel|reels)\b(?!\s*(?:player|editor|compressor|codec|compression|uploader|upload|downloader|gallery|library|streaming|platform|tutorial|guide|script|summary|transcript|generator|app|website|page))/i,
+  /\b(?:show|send|give)\s+me\s+(?:[a-z0-9':-]+\s+){0,5}(?:video|videos|vid|vdio|vedio|short\s+clip|clip|animation|animtion|reel)\s+(?:of|about|for|on|showing)\b/i,
+  /\b(?:video|vid|vdio|vedio|short\s+clip|clip|reel|animation|animtion)\s+(?:of|about|for|on|showing)\b/i,
+  /\b(?:bring|turn|make)\s+(?:this|the|my)\s+(?:photo|pic|picture|image|img)\s+(?:to\s+life|move|animated|into\s+a\s+video|into\s+an?\s+animation)\b/i,
   /\b(?:ek\s+)?(?:[a-z0-9\s]{0,36}\s+)?(?:video|vid|vdio|vedio|clip|reel|animation|movie)\s+(?:banao|banado|bana\s+do|generate\s+karo|create\s+karo|dikhao)\b/i,
   /(?:वीडियो|क्लिप|रील|एनीमेशन)\s*(?:बनाओ|बनाएं|जनरेट|दिखाओ|करो)/i,
   /\b(?:banao|banado|bana\s+do)\s+(?:ek\s+)?(?:video|vid|vdio|vedio|clip|reel|animation|movie)\b/i,
 ];
 
+const ANIMATE_PHOTO_INTENT_PATTERNS = [
+  /^(?:(?:hey|hi|hello|vortex|please|pls|plz|kindly|can\s+(?:you|u)|could\s+(?:you|u))\s+)*(?:animate|animte)\b/i,
+  /\b(?:animate|animte)\s+(?:this|the|my)?\s*(?:photo|pic|picture|image|img|portrait|it)\b/i,
+  /\b(?:turn|make|convert)\s+(?:this|the|my|it)\s*(?:photo|pic|picture|image|img)?\s*(?:into\s+a\s+video|into\s+an?\s+animation|come\s+to\s+life|move)\b/i,
+  /\b(?:bring\s+(?:this|the|my)\s+(?:photo|pic|picture|image|img)\s+to\s+life)\b/i,
+  /\b(?:is\s+(?:photo|pic|image)\s+ko\s+animate\s+karo|video\s+banao|hila\s+do)\b/i,
+];
+
 const NON_VIDEO_EXPLANATION_PATTERN =
-  /^(?:explain|what\s+(?:is|are)|how\s+(?:to|does|do)|why\s+(?:does|do|is)|define|summarize|compare|list)\b/i;
+  /^(?:explain|what\s+(?:is|are|was|were)|how\s+(?:to|does|do|can|did)|why\s+(?:does|do|is|are)|define|summarize|compare|list)\b/i;
+
+export function detectAnimatePhotoIntent(
+  prompt: string,
+  hasImageAttachment: boolean,
+): boolean {
+  if (!hasImageAttachment) return false;
+  const trimmed = prompt.trim();
+  if (!trimmed) return false;
+  if (NON_VIDEO_EXPLANATION_PATTERN.test(trimmed)) return false;
+  return ANIMATE_PHOTO_INTENT_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
 
 export function detectVideoIntent(prompt: string, videoModeActive: boolean): boolean {
   if (videoModeActive) return true;
@@ -88,9 +113,19 @@ export function cleanExactVideoPrompt(rawPrompt: string): string {
   if (!normalized) return '';
   const stripped = normalized
     .replace(
-      /^(?:(?:please|kindly|can you|could you)\s+)*(?:generate|create|make|render|produce|animate|build)\s+(?:(?:me\s+)?(?:an?\s+)?(?:short\s+|cinematic\s+|stunning\s+|futuristic\s+|hd\s+|ai\s+)?(?:video|short\s+clip|clip|reel|animation)\s+(?:of|about|for|on|showing|depicting)\s+)?/i,
+      /^(?:(?:hey|hi|hello|yo|bro|bhai|vortex|please|pls|plz|kindly|can\s+(?:you|u)|could\s+(?:you|u)|would\s+(?:you|u))\s+)*/i,
       '',
     )
+    .replace(
+      /^(?:generate|genrate|gnerate|gen|create|crete|craete|make|mak|render|produce|animate|animte|build|craft|show|send|give)\s+(?:me\s+)?(?:(?:an?|the|this|my)\s+)?(?:(?:short|long|cinematic|stunning|futuristic|hd|4k|8k|ai|3d|2d|realistic|cool)\s+)*(?:video|videos|vid|vdio|vedio|short\s+clip|clip|clips|reel|reels|animation|animtion|movie|photo|pic|image|img)?\s*(?:(?:of|about|for|on|showing|depicting|with)\s+)?/i,
+      '',
+    )
+    .replace(/^(?:ek|koi)\s+/i, '')
+    .replace(
+      /\s+(?:ka|ki|ke)?\s*(?:video|vid|vdio|vedio|clip|reel|animation|movie)\s*(?:banao|banado|bana\s+do|generate\s+karo|create\s+karo|dikhao)\s*[.!?]*$/i,
+      '',
+    )
+    .replace(/\s+/g, ' ')
     .trim();
   return stripped || normalized;
 }
@@ -170,35 +205,6 @@ export function getHordeDimensionsForAspect(aspectRatio: MediaAspectRatio): {
     return { width: 384, height: 640 };
   }
   return { width: 512, height: 512 };
-}
-
-export function getPollinationsDimensionsForAspect(aspectRatio: MediaAspectRatio): {
-  width: number;
-  height: number;
-} {
-  if (aspectRatio === '16:9') {
-    return { width: 1280, height: 720 };
-  }
-  if (aspectRatio === '9:16') {
-    return { width: 720, height: 1280 };
-  }
-  return { width: 1024, height: 1024 };
-}
-
-export function buildPollinationsImageUrl(
-  enhancedPrompt: string,
-  seed: number,
-  options?: {
-    aspectRatio?: MediaAspectRatio;
-    negativePrompt?: string;
-  },
-): string {
-  const cleanPrompt = cleanExactImagePrompt(enhancedPrompt) || 'Futuristic cosmic artwork';
-  const dims = getPollinationsDimensionsForAspect(options?.aspectRatio || '1:1');
-  const safeSeed = Number.isFinite(seed) ? Math.abs(Math.floor(seed)) % 2147483647 : 42;
-  const base = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?width=${dims.width}&height=${dims.height}&model=flux&nologo=true&seed=${safeSeed}`;
-  const neg = options?.negativePrompt?.trim();
-  return neg ? `${base}&negative=${encodeURIComponent(neg)}` : base;
 }
 
 export function deriveChatTitle(prompt: string, maxLength = 42): string {

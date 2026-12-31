@@ -22,7 +22,7 @@ import { computeRoutineProgress } from '../utils/studyUtils';
 interface StudyRoutinePlannerProps {
   board: EducationBoard;
   grade: EducationGrade;
-  language: StudyLanguage;
+  language?: StudyLanguage;
 }
 
 const ROUTINE_STORAGE_KEY = 'vortex_study_routine_v1';
@@ -85,7 +85,7 @@ function loadStoredRoutine(): StudyRoutinePlan {
   }
 }
 
-export function StudyRoutinePlanner({ board, grade, language }: StudyRoutinePlannerProps) {
+export function StudyRoutinePlanner({ board, grade, language = 'Auto' }: StudyRoutinePlannerProps) {
   const [plan, setPlan] = useState<StudyRoutinePlan>(loadStoredRoutine);
   const [dailyHours, setDailyHours] = useState<string>('4');
   const [subjectsInput, setSubjectsInput] = useState<string>('Mathematics, Science, English');
@@ -317,7 +317,7 @@ export function StudyRoutinePlanner({ board, grade, language }: StudyRoutinePlan
 
         <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-12">
           <span className="text-[11px] text-neutral-400">
-            Tailored for {grade} ({board}) • {language}
+            Tailored for {grade} ({board})
           </span>
           <button
             type="submit"

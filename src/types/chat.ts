@@ -1,4 +1,7 @@
 import type { StudySessionSnapshot } from './study';
+import type { CodeSessionSnapshot } from './code';
+import type { AppBuilderSessionSnapshot } from './appBuilder';
+import type { CinemaSceneSpec } from '../utils/cinemaCanvas';
 
 export type VortexMode = 'chat' | 'image' | 'video';
 
@@ -105,6 +108,7 @@ export interface ChatMessage {
   createdAt: number;
   attachments?: AttachmentItem[];
   generatedImageUrl?: string;
+  originalImageUrl?: string;
   fallbackImageUrl?: string;
   enhancedPrompt?: string;
   negativePrompt?: string;
@@ -113,6 +117,11 @@ export interface ChatMessage {
   imageProgressText?: string;
   imageEngine?: 'openai' | 'flux' | 'gemini' | 'horde' | 'gemini-svg';
   proceduralVideo?: ProceduralVideoSpec;
+  cinemaScene?: CinemaSceneSpec;
+  generatedVideoUrl?: string;
+  animatedPhotoUrl?: string;
+  animatedPhotoMotion?: 'zoom_in' | 'zoom_out' | 'pan_left' | 'pan_right' | 'orbit';
+  videoEngineLabel?: string;
   videoProgressText?: string;
   sources?: GroundingSource[];
   isError?: boolean;
@@ -130,8 +139,10 @@ export interface ChatSession {
   updatedAt: number;
   messages: ChatMessage[];
   spacePreference?: SpacePreference;
-  kind?: 'chat' | 'study';
+  kind?: 'chat' | 'study' | 'code' | 'app';
   studySnapshot?: StudySessionSnapshot;
+  codeSnapshot?: CodeSessionSnapshot;
+  appSnapshot?: AppBuilderSessionSnapshot;
 }
 
 export interface SseEvent {

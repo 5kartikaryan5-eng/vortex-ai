@@ -741,7 +741,7 @@ export function VortexLiveModal({ isOpen, onClose }: VortexLiveModalProps) {
                       ? isCameraOn
                         ? 'Live • Camera & Voice active'
                         : 'Live • Audio-Only mode'
-                      : 'Connecting to Gemini Live…'}
+                      : 'Connecting to Vortex Live…'}
               </span>
             </p>
           </div>

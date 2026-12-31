@@ -202,7 +202,9 @@ export function shouldRunActiveModeAdTimer({
   pageVisible,
 }: ActiveModeTimerInput): boolean {
   if (!pageVisible) return false;
-  return Boolean(liveModalOpen || isSpaceActive || workspaceView === 'study');
+  return Boolean(
+    liveModalOpen || isSpaceActive || workspaceView === 'study' || workspaceView === 'code',
+  );
 }
 
 /**

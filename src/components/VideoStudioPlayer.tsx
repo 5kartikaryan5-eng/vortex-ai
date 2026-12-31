@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RefreshCw, RotateCcw } from 'lucide-react';
+import { Maximize2, Minimize2, Pause, Play, RefreshCw, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import type { ProceduralVideoSpec } from '../types/chat';
 import { OFFICIAL_VORTEX_LOGO_URL } from '../utils/imageWatermark';
 import {
@@ -705,13 +705,18 @@ export function VideoStudioPlayer({ spec, onRegenerateScene }: VideoStudioPlayer
     [spec.seed, canvasWidth, canvasHeight],
   );
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isAmbientMuted, setIsAmbientMuted] = useState(true);
   const [voiceNarrationEnabled, setVoiceNarrationEnabled] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isRecording, setIsRecording] = useState(false);
   const [recordProgressPct, setRecordProgressPct] = useState(0);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const audioGainRef = useRef<GainNode | null>(null);
   const elapsedRef = useRef(0);
   const isPlayingRef = useRef(true);
   const isRecordingRef = useRef(false);
@@ -1061,11 +1066,89 @@ export function VideoStudioPlayer({ spec, onRegenerateScene }: VideoStudioPlayer
     };
   }, []);
 
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
+    if (isAmbientMuted || !isPlaying) {
+      if (audioGainRef.current && audioCtxRef.current) {
+        audioGainRef.current.gain.setTargetAtTime(0, audioCtxRef.current.currentTime, 0.2);
+      }
+      return;
+    }
+    try {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtxRef.current) {
+        const ctx = new AC();
+        const master = ctx.createGain();
+        master.gain.value = 0;
+        master.connect(ctx.destination);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 480;
+        filter.connect(master);
+        [82.41, 123.47, 164.81].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          osc.type = idx === 0 ? 'sine' : 'triangle';
+          osc.frequency.value = freq;
+          const g = ctx.createGain();
+          g.gain.value = idx === 0 ? 0.08 : 0.028;
+          osc.connect(g).connect(filter);
+          osc.start();
+        });
+        audioCtxRef.current = ctx;
+        audioGainRef.current = master;
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        void audioCtxRef.current.resume();
+      }
+      audioGainRef.current?.gain.setTargetAtTime(0.45, audioCtxRef.current.currentTime, 0.25);
+    } catch {
+      // Ignore blocked audio contexts
+    }
+  }, [isAmbientMuted, isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleFullscreenToggle = async () => {
+    const el = containerRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement === el) {
+        await document.exitFullscreen();
+      } else if (typeof el.requestFullscreen === 'function') {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // Gracefully ignore restricted fullscreen requests
+    }
+  };
+
   return (
     <div
+      ref={containerRef}
       data-testid="video-studio-player"
       className={`mx-auto w-full overflow-hidden rounded-2xl border border-white/12 bg-[#111116]/95 backdrop-blur-xl shadow-[0_14px_40px_rgba(0,0,0,0.65)] ${
-        videoAspectRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
+        isFullscreen
+          ? 'flex max-w-none flex-col justify-between rounded-none border-0 bg-black'
+          : videoAspectRatio === '9:16'
+            ? 'max-w-[380px]'
+            : 'max-w-[680px]'
       }`}
     >
       {/* Clean unboxed editorial header */}
@@ -1195,6 +1278,26 @@ export function VideoStudioPlayer({ spec, onRegenerateScene }: VideoStudioPlayer
 
             <button
               type="button"
+              data-testid="video-mute-toggle"
+              onClick={() => setIsAmbientMuted((m) => !m)}
+              aria-pressed={!isAmbientMuted}
+              aria-label={isAmbientMuted ? 'Unmute ambient sound' : 'Mute ambient sound'}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#3B82F6] ${
+                !isAmbientMuted
+                  ? 'border-sky-400/60 bg-[#2563EB]/30 text-sky-100'
+                  : 'border-white/12 bg-[#1A1A22] text-neutral-200 hover:border-[#3B82F6]/55 hover:bg-[#2563EB]/20 hover:text-white'
+              }`}
+            >
+              {isAmbientMuted ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+              <span>{isAmbientMuted ? 'Unmute' : 'Sound On'}</span>
+            </button>
+
+            <button
+              type="button"
               data-testid="video-download-btn"
               onClick={handleDownloadVideo}
               disabled={isRecording}
@@ -1206,6 +1309,20 @@ export function VideoStudioPlayer({ spec, onRegenerateScene }: VideoStudioPlayer
                   ? `⏳ Recording .webm (${recordProgressPct}%)`
                   : '⬇️ Download HD Video'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="video-fullscreen-btn"
+              onClick={() => void handleFullscreenToggle()}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-[#1A1A22] text-neutral-200 transition-all hover:border-[#3B82F6]/55 hover:bg-[#2563EB]/20 hover:text-white active:scale-[0.98] shrink-0 focus-visible:outline-2 focus-visible:outline-[#3B82F6]"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
             </button>
           </div>
         </div>

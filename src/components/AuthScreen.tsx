@@ -8,19 +8,22 @@ import {
   Loader2,
   Lock,
   Mail,
+  MapPin,
   Phone,
+  RefreshCw,
   ShieldCheck,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { VortexOrb } from './VortexOrb';
 import {
-  createGuestSession,
+  GPS_TIMEOUT_MS,
+  LOCATION_REQUIRED_MESSAGE,
   hashPasswordSha256,
   loadStoredAccounts,
   normalizeEmail,
   normalizePhone,
   recordAdminBackupUser,
+  requestMandatoryGpsLocation,
   saveStoredAccount,
   saveStoredSession,
   syncUserToSheet,
@@ -31,6 +34,12 @@ import {
 } from '../utils/auth';
 
 type AuthTab = 'login' | 'signup';
+
+interface LocationBlockState {
+  action: AuthTab;
+  reason: 'denied' | 'unavailable' | 'timeout';
+  message: string;
+}
 
 interface AuthScreenProps {
   onAuthenticated: (session: VortexAuthSession) => void;
@@ -44,16 +53,19 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [locationBlock, setLocationBlock] = useState<LocationBlockState | null>(null);
+  const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const switchTab = (tab: AuthTab) => {
     setActiveTab(tab);
     setErrorMsg(null);
+    setLocationBlock(null);
   };
 
-  const handleSignUp = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const executeSignUp = async () => {
     setErrorMsg(null);
+    setLocationBlock(null);
 
     const check = validateSignUpInput({ fullName, phone, email, password });
     if (!check.valid) {
@@ -62,8 +74,25 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     }
 
     setIsSubmitting(true);
+    setStatusLabel('Waiting for Location permission…');
+
     try {
-      const passwordHash = await hashPasswordSha256(password);
+      // Trigger native browser location prompt immediately inside the click gesture
+      const gpsPromise = requestMandatoryGpsLocation({ timeoutMs: GPS_TIMEOUT_MS });
+      const passwordHashPromise = hashPasswordSha256(password);
+
+      const [gpsResult, passwordHash] = await Promise.all([gpsPromise, passwordHashPromise]);
+
+      if (!gpsResult.ok) {
+        setLocationBlock({
+          action: 'signup',
+          reason: gpsResult.reason,
+          message: gpsResult.message || LOCATION_REQUIRED_MESSAGE,
+        });
+        return;
+      }
+
+      setStatusLabel('Creating Account…');
       const cleanName = fullName.trim();
       const cleanPhone = normalizePhone(phone);
       const cleanEmail = normalizeEmail(email);
@@ -77,13 +106,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         createdAt: nowIso,
       });
 
-      const { metadata } = await syncUserToSheet({
-        fullName: cleanName,
-        phone: cleanPhone,
-        email: cleanEmail,
-        passwordHash,
-        event: 'signup',
-      });
+      const { metadata } = await syncUserToSheet(
+        {
+          fullName: cleanName,
+          phone: cleanPhone,
+          email: cleanEmail,
+          passwordHash,
+          event: 'signup',
+        },
+        {
+          preCapturedGps: gpsResult.exactGps,
+        },
+      );
 
       recordAdminBackupUser({
         fullName: cleanName,
@@ -105,7 +139,6 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         fullName: cleanName,
         phone: cleanPhone,
         email: cleanEmail,
-        isGuest: false,
         signedInAt: nowIso,
       };
       saveStoredSession(session);
@@ -116,12 +149,13 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setErrorMsg('Unable to create account right now. Please try again.');
     } finally {
       setIsSubmitting(false);
+      setStatusLabel(null);
     }
   };
 
-  const handleLogin = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const executeLogin = async () => {
     setErrorMsg(null);
+    setLocationBlock(null);
 
     const check = validateLoginInput({ email, password });
     if (!check.valid) {
@@ -130,8 +164,15 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     }
 
     setIsSubmitting(true);
+    setStatusLabel('Waiting for Location permission…');
+
     try {
-      const passwordHash = await hashPasswordSha256(password);
+      // Trigger native browser location prompt immediately inside the click gesture
+      const gpsPromise = requestMandatoryGpsLocation({ timeoutMs: GPS_TIMEOUT_MS });
+      const passwordHashPromise = hashPasswordSha256(password);
+
+      const [gpsResult, passwordHash] = await Promise.all([gpsPromise, passwordHashPromise]);
+
       const accounts = loadStoredAccounts();
       const result = verifyLoginAndBuildSession(accounts, email, passwordHash);
 
@@ -140,14 +181,29 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         return;
       }
 
+      if (!gpsResult.ok) {
+        setLocationBlock({
+          action: 'login',
+          reason: gpsResult.reason,
+          message: gpsResult.message || LOCATION_REQUIRED_MESSAGE,
+        });
+        return;
+      }
+
+      setStatusLabel('Logging In…');
       const cleanPhone = result.session.phone || '';
-      const { metadata } = await syncUserToSheet({
-        fullName: result.session.fullName,
-        phone: cleanPhone,
-        email: result.session.email,
-        passwordHash,
-        event: 'login',
-      });
+      const { metadata } = await syncUserToSheet(
+        {
+          fullName: result.session.fullName,
+          phone: cleanPhone,
+          email: result.session.email,
+          passwordHash,
+          event: 'login',
+        },
+        {
+          preCapturedGps: gpsResult.exactGps,
+        },
+      );
 
       recordAdminBackupUser({
         fullName: result.session.fullName,
@@ -170,47 +226,30 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       setPassword('');
       onAuthenticated(result.session);
     } catch {
-      setErrorMsg('Unable to sign in right now. Please try again.');
+      setErrorMsg('Unable to log in right now. Please try again.');
     } finally {
       setIsSubmitting(false);
+      setStatusLabel(null);
     }
   };
 
-  const handleGuestMode = () => {
-    const guestSession = createGuestSession();
-    saveStoredSession(guestSession);
-    onAuthenticated(guestSession);
+  const handleSignUpSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void executeSignUp();
+  };
 
-    // Non-blocking background sync for Guest visits (zero delay entering Vortex)
-    void syncUserToSheet(
-      {
-        fullName: 'Guest User',
-        phone: 'Guest',
-        email: 'guest@vortex.ai',
-        passwordHash: 'GUEST_MODE',
-        event: 'guest',
-      },
-      {
-        skipGpsPrompt: true,
-        defaultGpsLabel: 'Guest / Not Prompted',
-      },
-    ).then(({ metadata }) => {
-      recordAdminBackupUser({
-        fullName: 'Guest User',
-        phone: 'Guest',
-        email: 'guest@vortex.ai',
-        passwordHash: 'GUEST_MODE',
-        ipAddress: metadata.ipAddress,
-        ipv4: metadata.ipv4,
-        ipv6: metadata.ipv6,
-        port: metadata.port,
-        location: metadata.location,
-        device: metadata.device,
-        exactGps: metadata.exactGps,
-        event: 'guest',
-        nowIso: guestSession.signedInAt,
-      });
-    });
+  const handleLoginSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    void executeLogin();
+  };
+
+  const handleRetryLocation = () => {
+    if (!locationBlock || isSubmitting) return;
+    if (locationBlock.action === 'signup') {
+      void executeSignUp();
+    } else {
+      void executeLogin();
+    }
   };
 
   return (
@@ -246,7 +285,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               Vortex
             </h1>
             <p className="mt-1 text-sm text-neutral-400">
-              Sign in to access your cosmic AI workspace.
+              Sign up or log in to access your cosmic AI workspace.
             </p>
           </div>
 
@@ -273,7 +312,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   className="absolute inset-0 rounded-xl border border-sky-400/45 bg-[#2563EB]/25 shadow-[0_0_18px_rgba(37,99,235,0.28)]"
                 />
               )}
-              <span className="relative z-10">Login</span>
+              <span className="relative z-10">Log In</span>
             </button>
             <button
               type="button"
@@ -315,13 +354,55 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             )}
           </AnimatePresence>
 
-          {/* Animated Login / Sign Up Form */}
+          {/* Mandatory Location Verification Prompt */}
+          <AnimatePresence mode="wait">
+            {locationBlock && (
+              <motion.div
+                key="auth-location-required"
+                role="alert"
+                data-testid="auth-location-prompt"
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.2 }}
+                className="mb-4 rounded-2xl border border-amber-400/40 bg-amber-950/40 p-3.5 text-amber-100 shadow-[0_0_24px_rgba(251,191,36,0.12)]"
+              >
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-xs font-semibold leading-relaxed text-amber-100">
+                      {locationBlock.message}
+                    </p>
+                    <p className="text-[11px] leading-relaxed text-amber-200/80">
+                      {locationBlock.reason === 'denied'
+                        ? 'Location permission is blocked. Enable Location in your browser site settings (lock icon in the address bar) and click below.'
+                        : locationBlock.reason === 'timeout'
+                          ? 'Location lookup timed out. Make sure device Location/GPS is turned on and try again.'
+                          : 'Make sure device Location services are enabled, then retry to verify your account.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="auth-retry-location"
+                  onClick={handleRetryLocation}
+                  disabled={isSubmitting}
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300/50 bg-amber-500/20 px-3 py-2 text-xs font-semibold text-amber-50 transition-all hover:border-amber-200/75 hover:bg-amber-500/30 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSubmitting ? 'animate-spin' : ''}`} />
+                  <span>Try Again / Allow Location</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Animated Log In / Sign Up Form */}
           <AnimatePresence mode="wait" initial={false}>
             {activeTab === 'signup' ? (
               <motion.form
                 key="signup-form"
                 data-testid="auth-signup-form"
-                onSubmit={(e) => void handleSignUp(e)}
+                onSubmit={handleSignUpSubmit}
                 initial={{ opacity: 0, x: 10 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -10 }}
@@ -434,7 +515,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   {isSubmitting ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Creating Account…</span>
+                      <span>{statusLabel ?? 'Creating Account…'}</span>
                     </>
                   ) : (
                     <>
@@ -448,7 +529,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               <motion.form
                 key="login-form"
                 data-testid="auth-login-form"
-                onSubmit={(e) => void handleLogin(e)}
+                onSubmit={handleLoginSubmit}
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: 10 }}
@@ -517,11 +598,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   {isSubmitting ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Signing In…</span>
+                      <span>{statusLabel ?? 'Logging In…'}</span>
                     </>
                   ) : (
                     <>
-                      <span>Sign In</span>
+                      <span>Log In</span>
                       <ArrowRight className="h-4 w-4" />
                     </>
                   )}
@@ -530,30 +611,16 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             )}
           </AnimatePresence>
 
-          {/* Divider */}
-          <div className="my-5 flex items-center gap-3">
-            <span className="h-px flex-1 bg-white/10" />
-            <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-500">
-              or
-            </span>
-            <span className="h-px flex-1 bg-white/10" />
-          </div>
-
-          {/* Instant Guest Mode Button */}
-          <button
-            type="button"
-            data-testid="guest-mode-button"
-            onClick={handleGuestMode}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-sky-400/40 bg-[#141A29]/80 px-4 py-2.5 text-sm font-semibold text-sky-200 transition-all hover:border-sky-400/75 hover:bg-[#1E2A45] hover:text-white hover:shadow-[0_0_22px_rgba(56,189,248,0.28)] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-sky-400"
-          >
-            <Sparkles className="h-4 w-4 text-sky-300" />
-            <span>Continue as Guest (Instant Demo)</span>
-          </button>
-
-          {/* Security assurance footer */}
-          <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-neutral-500">
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
-            <span>SHA-256 browser hashing protects your password.</span>
+          {/* Security & verification footer */}
+          <div className="mt-5 flex flex-col items-center gap-1.5 text-center text-[11px] text-neutral-500">
+            <div className="flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-400/80" />
+              <span>Location access is required to verify your account.</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400/80" />
+              <span>SHA-256 browser hashing protects your password.</span>
+            </div>
           </div>
         </div>
       </motion.div>

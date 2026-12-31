@@ -18,7 +18,7 @@ export interface WatermarkLayout {
 
 /**
  * Computes proportional bottom-right pill coordinates sized to cleanly cover
- * upstream Pollinations watermarks across 512px, 768px, and 1024px+ renders.
+ * Draws an opaque, branded "Vortex AI" bottom-right badge on exported PNG images.
  */
 export function computeWatermarkLayout(
   imageWidth: number,

@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLiveSearchQuery,
-  buildPollinationsImageUrl,
   cleanExactImagePrompt,
   cleanExactVideoPrompt,
   cleanLatexMathToUnicode,
@@ -14,6 +13,7 @@ import {
   describeUsAqiCategory,
   describeWmoWeatherCode,
   detectAcademicStudyQuery,
+  detectAnimatePhotoIntent,
   detectFactualKnowledgeQuery,
   detectImageEditIntent,
   detectImageIntent,
@@ -30,7 +30,6 @@ import {
   formatFileSize,
   generateImageSeed,
   getHordeDimensionsForAspect,
-  getPollinationsDimensionsForAspect,
   isTextCodeFile,
   mergeGroundingSources,
   parseCricinfoRssItems,
@@ -64,6 +63,18 @@ test('detectImageIntent respects toggle and explicit multilingual drawing keywor
   assert.equal(detectImageIntent('make a photo', false), true);
   assert.equal(detectImageIntent('gen img of a wolf', false), true);
   assert.equal(detectImageIntent('how to make a logo in Canva?', false), false);
+  assert.equal(detectImageIntent('create a img of dhoni', false), true);
+  assert.equal(detectImageIntent('crete a img of dhoni', false), true);
+  assert.equal(detectImageIntent('genrate a photo of dhoni', false), true);
+  assert.equal(detectImageIntent('hey vortex draw dhoni', false), true);
+  assert.equal(detectImageIntent('dhoni photo', false), true);
+  assert.equal(detectImageIntent('dhoni pic', false), true);
+  assert.equal(detectImageIntent('make a dp of dhoni', false), true);
+  assert.equal(detectImageIntent('make a cartoon of dhoni', false), true);
+  assert.equal(detectImageIntent('create a painting of sunset', false), true);
+  assert.equal(detectImageIntent('what is an image format?', false), false);
+  assert.equal(detectImageIntent('this photo', false), false);
+  assert.equal(detectImageIntent('solve question 4 from this photo', false), false);
 });
 
 test('detectVideoIntent detects video generation requests without hijacking explanatory queries', () => {
@@ -83,9 +94,23 @@ test('detectVideoIntent detects video generation requests without hijacking expl
   assert.equal(detectVideoIntent('make a vedio of rain', false), true);
   assert.equal(detectVideoIntent('make a clip', false), true);
   assert.equal(detectVideoIntent('ek space adventure video banao', false), true);
+  assert.equal(detectVideoIntent('create a video of a cyberpunk dragon flying over Tokyo', false), true);
+  assert.equal(detectVideoIntent('make a 3D animation of solar eclipse', false), true);
+  assert.equal(detectVideoIntent('animate this photo', false), true);
+  assert.equal(detectAnimatePhotoIntent('animate this photo', true), true);
+  assert.equal(detectAnimatePhotoIntent('animate this photo', false), false);
+  assert.equal(detectAnimatePhotoIntent('explain this photo', true), false);
   assert.equal(
     cleanExactVideoPrompt('Generate a video of a cyber astronaut flying through Saturn rings'),
     'a cyber astronaut flying through Saturn rings',
+  );
+  assert.equal(
+    cleanExactVideoPrompt('create a video of a cyberpunk dragon flying over Tokyo'),
+    'a cyberpunk dragon flying over Tokyo',
+  );
+  assert.equal(
+    cleanExactVideoPrompt('make a 3D animation of solar eclipse'),
+    'solar eclipse',
   );
 });
 
@@ -100,6 +125,8 @@ test('detectImageEditIntent detects photo modifications while keeping Vision Q&A
   assert.equal(detectImageEditIntent('remove the crowd in background', true, false), true);
   assert.equal(detectImageEditIntent('Turn this portrait into studio ghibli anime style', true, false), true);
   assert.equal(detectImageEditIntent('background badal ke mountain snow laga do', true, false), true);
+  assert.equal(detectImageEditIntent('create a img of dhoni wearing this jersey', true, false), true);
+  assert.equal(detectImageEditIntent('edit this pic', true, false), true);
   assert.equal(detectImageEditIntent('anything when studio toggle is ON', true, true), true);
 
   // Negative normal Vision Q&A prompts with image attached -> false
@@ -128,18 +155,12 @@ test('cleanExactImagePrompt strips filler verbs while preserving exact user subj
   );
 });
 
-test('Pollinations Flux URL builder and seed generator produce valid deterministic URLs', () => {
+test('generateImageSeed produces non-repeating bounded numeric seeds', () => {
   const seed1 = generateImageSeed();
   const seed2 = generateImageSeed(seed1);
   assert.notEqual(seed1, seed2);
-  const url = buildPollinationsImageUrl('Cybernetic dragon, 8k cinematic lighting', 424242);
-  assert.equal(
-    url,
-    'https://image.pollinations.ai/prompt/Cybernetic%20dragon%2C%208k%20cinematic%20lighting?width=1024&height=1024&model=flux&nologo=true&seed=424242',
-  );
-  const clampedUrl = buildPollinationsImageUrl('Cybernetic dragon', 1797865750138);
-  const parsedSeed = Number(new URL(clampedUrl).searchParams.get('seed'));
-  assert.ok(parsedSeed >= 0 && parsedSeed <= 2147483647);
+  assert.ok(seed1 >= 0 && seed1 <= 2147483647);
+  assert.ok(seed2 >= 0 && seed2 <= 2147483647);
 });
 
 test('deriveChatTitle normalizes whitespace and truncates cleanly', () => {
@@ -514,7 +535,7 @@ test('detectFactualKnowledgeQuery activates grounding for GK, cinema, science, a
   assert.equal(detectFactualKnowledgeQuery('Thanks'), false);
 });
 
-test('resolveMediaAspectRatio, dimensions, negative prompt, and Pollinations options lock 16:9 and 9:16 cleanly', () => {
+test('resolveMediaAspectRatio, dimensions, and negative prompt lock 16:9 and 9:16 cleanly', () => {
   assert.equal(
     DEFAULT_MEDIA_NEGATIVE_PROMPT,
     'blurry, distorted, flickering, low quality, deformed, watermark, shaky',
@@ -526,14 +547,5 @@ test('resolveMediaAspectRatio, dimensions, negative prompt, and Pollinations opt
 
   assert.deepEqual(getHordeDimensionsForAspect('16:9'), { width: 640, height: 384 });
   assert.deepEqual(getHordeDimensionsForAspect('9:16'), { width: 384, height: 640 });
-  assert.deepEqual(getPollinationsDimensionsForAspect('16:9'), { width: 1280, height: 720 });
-  assert.deepEqual(getPollinationsDimensionsForAspect('9:16'), { width: 720, height: 1280 });
-
-  const url = buildPollinationsImageUrl('Golden hour Taj Mahal', 12345, {
-    aspectRatio: '16:9',
-    negativePrompt: DEFAULT_MEDIA_NEGATIVE_PROMPT,
-  });
-  assert.equal(url.includes('width=1280&height=720'), true);
-  assert.equal(url.includes('negative=blurry'), true);
 });
 

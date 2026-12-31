@@ -11,16 +11,12 @@ import {
   FileCode2,
   Loader2,
   RefreshCw,
+  Volume2,
+  VolumeX,
+  Wand2,
 } from 'lucide-react';
 import type { ChatMessage, ResponseLengthMode } from '../types/chat';
 import { formatCleanSourceTitle, formatFileSize } from '../utils/chatUtils';
-import {
-  IMAGE_FALLBACK_TIMEOUT_MS,
-  IMAGE_PRIMARY_TIMEOUT_MS,
-  buildFluxRealismUrl,
-  isGptImagePollinationsUrl,
-  resolveSafeSeed,
-} from '../utils/pollinationsPipeline';
 import { bakeVortexWatermarkPng, OFFICIAL_VORTEX_LOGO_URL } from '../utils/imageWatermark';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { ModuleErrorBoundary } from './ModuleErrorBoundary';
@@ -28,6 +24,12 @@ import { VortexOrb } from './VortexOrb';
 
 const VideoStudioPlayer = lazy(() =>
   import('./VideoStudioPlayer').then((m) => ({ default: m.VideoStudioPlayer })),
+);
+const AnimatedPhotoPlayer = lazy(() =>
+  import('./AnimatedPhotoPlayer').then((m) => ({ default: m.AnimatedPhotoPlayer })),
+);
+const CinemaCanvasPlayer = lazy(() =>
+  import('./CinemaCanvasPlayer').then((m) => ({ default: m.CinemaCanvasPlayer })),
 );
 
 interface MessageBubbleProps {
@@ -71,34 +73,13 @@ export const MessageBubble = memo(function MessageBubble({
   const [cachedBlob, setCachedBlob] = useState<Blob | null>(null);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
-  const [usingFallbackModel, setUsingFallbackModel] = useState(false);
-  const usedFallbackRef = useRef(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(true);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const [comparePercent, setComparePercent] = useState(50);
   const cardRef = useRef<HTMLDivElement | null>(null);
-
-  const switchToFallbackModel = () => {
-    if (usedFallbackRef.current) return false;
-    const primaryUrl = message.generatedImageUrl || '';
-    if (!primaryUrl || !isGptImagePollinationsUrl(primaryUrl)) return false;
-
-    const fallbackUrl =
-      message.fallbackImageUrl ||
-      buildFluxRealismUrl(
-        message.enhancedPrompt || message.content || 'Photorealistic cinematic scene',
-        resolveSafeSeed(Date.now()),
-        message.aspectRatio || '1:1',
-      );
-    usedFallbackRef.current = true;
-    setUsingFallbackModel(true);
-    setCachedBlob(null);
-    setObjectImgUrl(fallbackUrl);
-    setImgStatus('loading');
-    return true;
-  };
 
   useEffect(() => {
     const targetUrl = message.generatedImageUrl;
-    usedFallbackRef.current = false;
-    setUsingFallbackModel(false);
     if (!targetUrl) {
       setImgStatus('loading');
       setObjectImgUrl(null);
@@ -151,22 +132,12 @@ export const MessageBubble = memo(function MessageBubble({
     if (!objectImgUrl || imgStatus !== 'loading') return;
     if (objectImgUrl.startsWith('data:') || objectImgUrl.startsWith('blob:')) return;
 
-    const isPrimary = isGptImagePollinationsUrl(objectImgUrl) && !usedFallbackRef.current;
-    const timeoutMs = isPrimary ? IMAGE_PRIMARY_TIMEOUT_MS : IMAGE_FALLBACK_TIMEOUT_MS;
-
     const timer = window.setTimeout(() => {
-      if (isPrimary) {
-        const switched = switchToFallbackModel();
-        if (!switched) {
-          setImgStatus('error');
-        }
-      } else {
-        setImgStatus('error');
-      }
-    }, timeoutMs);
+      setImgStatus('error');
+    }, 25000);
 
     return () => window.clearTimeout(timer);
-  }, [objectImgUrl, imgStatus, message.generatedImageUrl, message.fallbackImageUrl, message.enhancedPrompt, message.content, message.aspectRatio]);
+  }, [objectImgUrl, imgStatus]);
 
   useEffect(() => {
     if (promptExpanded) {
@@ -215,7 +186,6 @@ export const MessageBubble = memo(function MessageBubble({
           if (!localRes.ok) throw new Error('Download failed');
           rawBlob = await localRes.blob();
         } else {
-          // Try direct CORS blob fetch first (image.pollinations.ai allows *), fallback to server proxy
           try {
             const directRes = await fetch(activeSrc);
             if (!directRes.ok) throw new Error('Direct fetch failed');
@@ -309,7 +279,10 @@ export const MessageBubble = memo(function MessageBubble({
   const isVideoRendering =
     isStreaming &&
     message.mode === 'video' &&
+    !message.cinemaScene &&
     !message.proceduralVideo &&
+    !message.generatedVideoUrl &&
+    !message.animatedPhotoUrl &&
     !message.isError;
 
   return (
@@ -398,10 +371,12 @@ export const MessageBubble = memo(function MessageBubble({
                 </div>
               ) : null}
 
-              {/* Vortex Cinema Studio (Gemini-Directed 60fps Procedural Canvas Engine) */}
+              {/* Vortex Cinema Engine (Native MP4, Photo Animator & 60fps Scene Engine) */}
               {message.mode === 'video' && (() => {
                 const videoRatio =
-                  (message.proceduralVideo?.aspectRatio || message.aspectRatio) === '9:16'
+                  (message.cinemaScene?.aspectRatio ||
+                    message.proceduralVideo?.aspectRatio ||
+                    message.aspectRatio) === '9:16'
                     ? '9:16'
                     : '16:9';
                 const videoAspectClass =
@@ -427,28 +402,138 @@ export const MessageBubble = memo(function MessageBubble({
                           className="font-[var(--font-display)] text-sm font-semibold text-neutral-100"
                         >
                           {message.videoProgressText ||
-                            '🎬 Vortex Cinema Studio: Directing 60fps animated scene...'}
+                            'Vortex Cinema Engine is rendering your animation...'}
                         </p>
                         <p className="text-xs text-neutral-400">
-                          Gemini 4K Prompt Director • {videoRatio} • Anti-Flicker Protection
+                          Vortex Cinema Engine • {videoRatio} • Smooth 60fps Motion
                         </p>
                       </div>
                     </div>
                   )}
 
-                  {message.proceduralVideo && (
+                  {message.generatedVideoUrl && (
                     <div
                       className={`mx-auto w-full space-y-2.5 ${
                         videoRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
                       }`}
                     >
-                      <ModuleErrorBoundary name="Video Studio" compact resetKeys={[message.id]}>
+                      <div className="group/vid relative overflow-hidden rounded-2xl border border-white/12 bg-[#09090D] shadow-[0_12px_36px_rgba(0,0,0,0.5)]">
+                        <video
+                          ref={videoElRef}
+                          src={message.generatedVideoUrl}
+                          controls
+                          autoPlay
+                          loop
+                          muted={isVideoMuted}
+                          playsInline
+                          className="block h-auto w-full bg-black"
+                        />
+                        <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = !isVideoMuted;
+                              setIsVideoMuted(next);
+                              if (videoElRef.current) videoElRef.current.muted = next;
+                            }}
+                            aria-label={isVideoMuted ? 'Unmute video' : 'Mute video'}
+                            className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-2.5 text-[11px] font-semibold text-white backdrop-blur-md transition hover:border-sky-400/65 hover:bg-[#2563EB]/40"
+                          >
+                            {isVideoMuted ? (
+                              <>
+                                <VolumeX className="h-3.5 w-3.5" />
+                                <span>Unmute</span>
+                              </>
+                            ) : (
+                              <>
+                                <Volume2 className="h-3.5 w-3.5" />
+                                <span>Sound On</span>
+                              </>
+                            )}
+                          </button>
+                          <a
+                            href={message.generatedVideoUrl}
+                            download={`vortex-cinema-${message.id.slice(0, 8)}.mp4`}
+                            className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-sky-400/50 bg-[#2563EB]/40 px-3 text-[11px] font-semibold text-white backdrop-blur-md transition hover:bg-[#2563EB]/65"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Download HD MP4</span>
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {!message.generatedVideoUrl && message.animatedPhotoUrl && (
+                    <div
+                      className={`mx-auto w-full space-y-2.5 ${
+                        videoRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
+                      }`}
+                    >
+                      <ModuleErrorBoundary name="Photo Animator" compact resetKeys={[message.id]}>
                         <Suspense
                           fallback={
                             <div
                               className={`mx-auto flex w-full items-center justify-center rounded-2xl border border-white/12 bg-[#111116] text-xs text-neutral-300 ${videoAspectClass}`}
                             >
-                              Loading Vortex Cinema Studio…
+                              Loading Vortex Cinema Engine…
+                            </div>
+                          }
+                        >
+                          <AnimatedPhotoPlayer
+                            imageUrl={message.animatedPhotoUrl}
+                            motion={message.animatedPhotoMotion || 'zoom_in'}
+                            aspectRatio={videoRatio}
+                            title={message.enhancedPrompt || 'Vortex Animated Photo'}
+                            onRegenerate={() => onRegenerate(message.id)}
+                          />
+                        </Suspense>
+                      </ModuleErrorBoundary>
+                    </div>
+                  )}
+
+                  {!message.generatedVideoUrl && !message.animatedPhotoUrl && message.cinemaScene && (
+                    <div
+                      className={`mx-auto w-full space-y-2.5 ${
+                        videoRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
+                      }`}
+                    >
+                      <ModuleErrorBoundary name="Vortex Cinema" compact resetKeys={[message.id]}>
+                        <Suspense
+                          fallback={
+                            <div
+                              className={`mx-auto flex w-full items-center justify-center rounded-2xl border border-white/12 bg-[#111116] text-xs text-neutral-300 ${videoAspectClass}`}
+                            >
+                              Loading Vortex Cinema Engine…
+                            </div>
+                          }
+                        >
+                          <CinemaCanvasPlayer
+                            scene={message.cinemaScene}
+                            fallbackSpec={message.proceduralVideo}
+                            onRegenerateScene={() => onRegenerate(message.id)}
+                          />
+                        </Suspense>
+                      </ModuleErrorBoundary>
+                    </div>
+                  )}
+
+                  {!message.generatedVideoUrl &&
+                    !message.animatedPhotoUrl &&
+                    !message.cinemaScene &&
+                    message.proceduralVideo && (
+                    <div
+                      className={`mx-auto w-full space-y-2.5 ${
+                        videoRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
+                      }`}
+                    >
+                      <ModuleErrorBoundary name="Vortex Cinema" compact resetKeys={[message.id]}>
+                        <Suspense
+                          fallback={
+                            <div
+                              className={`mx-auto flex w-full items-center justify-center rounded-2xl border border-white/12 bg-[#111116] text-xs text-neutral-300 ${videoAspectClass}`}
+                            >
+                              Loading Vortex Cinema Engine…
                             </div>
                           }
                         >
@@ -458,6 +543,18 @@ export const MessageBubble = memo(function MessageBubble({
                           />
                         </Suspense>
                       </ModuleErrorBoundary>
+                    </div>
+                  )}
+
+                  {(message.generatedVideoUrl ||
+                    message.animatedPhotoUrl ||
+                    message.cinemaScene ||
+                    message.proceduralVideo) && (
+                    <div
+                      className={`mx-auto w-full ${
+                        videoRatio === '9:16' ? 'max-w-[380px]' : 'max-w-[680px]'
+                      }`}
+                    >
 
                       {message.enhancedPrompt && (
                         <div className="rounded-2xl border border-white/10 bg-[#121217]/92 px-3.5 py-2.5 backdrop-blur-md">
@@ -561,12 +658,10 @@ export const MessageBubble = memo(function MessageBubble({
                               data-testid="vision-progress-text"
                               className="font-[var(--font-display)] text-sm sm:text-base font-semibold text-neutral-100 tabular-nums"
                             >
-                              {usingFallbackModel
-                                ? 'Creating high-realism image...'
-                                : message.imageProgressText || 'Creating high-realism image...'}
+                              {message.imageProgressText || 'Creating high-realism image...'}
                             </p>
                             <p className="text-xs text-neutral-400">
-                              {usingFallbackModel ? 'FLUX Realism' : 'GPT-Image Realism'} • {imgAspect}
+                              Vortex Vision Engine • {imgAspect}
                             </p>
                           </div>
                         </div>
@@ -596,29 +691,78 @@ export const MessageBubble = memo(function MessageBubble({
                       <div
                         className={
                           imgStatus === 'loaded'
-                            ? 'relative w-full overflow-hidden'
+                            ? 'group/img relative w-full overflow-hidden'
                             : 'pointer-events-none absolute inset-0 h-full overflow-hidden opacity-0'
                         }
                       >
-                        <img
-                          src={objectImgUrl}
-                          alt={message.enhancedPrompt || message.content || 'Vortex AI generated image'}
-                          referrerPolicy="no-referrer"
-                          data-testid="generated-image-el"
-                          onLoad={() => {
-                            if (imgStatus === 'loading') setImgStatus('loaded');
-                          }}
-                          onError={() => {
-                            const switched = switchToFallbackModel();
-                            if (!switched) {
+                        {message.originalImageUrl && imgStatus === 'loaded' ? (
+                          <div className={`relative ${imgAspectClass} w-full select-none overflow-hidden bg-[#05070D]`}>
+                            <img
+                              src={objectImgUrl}
+                              alt={message.enhancedPrompt || message.content || 'Edited Vortex AI image'}
+                              referrerPolicy="no-referrer"
+                              data-testid="generated-image-el"
+                              className="h-full w-full object-cover"
+                            />
+                            <div
+                              className="pointer-events-none absolute inset-0 overflow-hidden"
+                              style={{ clipPath: `inset(0 ${100 - comparePercent}% 0 0)` }}
+                            >
+                              <img
+                                src={message.originalImageUrl}
+                                alt="Original reference photo"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 w-0.5 bg-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.85)]"
+                              style={{ left: `${comparePercent}%` }}
+                            />
+                            <span className="pointer-events-none absolute top-2.5 left-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-neutral-100">
+                              Before
+                            </span>
+                            <span className="pointer-events-none absolute top-2.5 right-2.5 rounded-md bg-[#2563EB]/80 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              After
+                            </span>
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={comparePercent}
+                              aria-label="Compare before and after edited image"
+                              onChange={(e) => setComparePercent(Number(e.target.value))}
+                              className="absolute inset-0 z-10 h-full w-full cursor-ew-resize opacity-0"
+                            />
+                          </div>
+                        ) : (
+                          <img
+                            src={objectImgUrl}
+                            alt={message.enhancedPrompt || message.content || 'Vortex AI generated image'}
+                            referrerPolicy="no-referrer"
+                            data-testid="generated-image-el"
+                            onLoad={() => {
+                              if (imgStatus === 'loading') setImgStatus('loaded');
+                            }}
+                            onError={() => {
                               setImgStatus('error');
-                            }
-                          }}
-                          className={`${imgAspectClass} w-full object-cover bg-[#05070D] transition-opacity duration-500`}
-                        />
+                            }}
+                            className={`${imgAspectClass} w-full object-cover bg-[#05070D] transition-opacity duration-500`}
+                          />
+                        )}
 
                         {imgStatus === 'loaded' && (
                           <>
+                            <button
+                              type="button"
+                              onClick={handleDownloadHd}
+                              disabled={isDownloading}
+                              aria-label="Download HD image"
+                              className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#050811]/85 px-3 py-1.5 text-xs font-semibold text-white opacity-0 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-all group-hover/img:opacity-100 focus:opacity-100 hover:bg-[#2563EB]"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>{isDownloading ? 'Saving…' : 'Download HD'}</span>
+                            </button>
                             <div
                               aria-hidden="true"
                               className="pointer-events-none absolute bottom-0 right-0 z-[9] h-14 w-48 sm:h-14 sm:w-52 bg-gradient-to-tl from-[#050811] via-[#050811]/92 to-transparent"
@@ -656,11 +800,11 @@ export const MessageBubble = memo(function MessageBubble({
                               data-testid="download-image-btn"
                               onClick={handleDownloadHd}
                               disabled={isDownloading}
-                              aria-label="Download image"
+                              aria-label="Download HD image"
                               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_0_14px_rgba(37,99,235,0.28)] transition-all hover:bg-[#3B82F6] hover:shadow-[0_0_22px_rgba(56,189,248,0.45)] disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-sky-400"
                             >
                               <Download className="h-3.5 w-3.5 shrink-0" />
-                              <span>{isDownloading ? 'Saving...' : 'Download Image'}</span>
+                              <span>{isDownloading ? 'Saving...' : 'Download HD'}</span>
                             </button>
 
                             <button

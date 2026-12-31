@@ -8,12 +8,13 @@ import {
   GOOGLE_SHEET_SYNC_URL,
   GPS_DENIED_LABEL,
   GPS_TIMEOUT_MS,
+  GPS_UNSUPPORTED_LABEL,
   IPV4_UNAVAILABLE_LABEL,
   IPV6_UNAVAILABLE_LABEL,
+  LOCATION_REQUIRED_MESSAGE,
   buildGoogleSheetSyncUrl,
   clearStoredSession,
   collectClientMetadata,
-  createGuestSession,
   deriveDisplayNameFromEmail,
   fetchClientPort,
   fetchDualStackIps,
@@ -28,6 +29,7 @@ import {
   loadStoredSession,
   recordAdminBackupUser,
   requestExactGpsLocation,
+  requestMandatoryGpsLocation,
   saveStoredAccount,
   saveStoredSession,
   sha256PureJs,
@@ -132,19 +134,43 @@ test('fetchIpAndLocation uses ipwho.is first and falls back to ipapi.co then api
   });
 });
 
-test('requestExactGpsLocation reverse-geocodes allowed coords with 8s high-accuracy and handles denial/timeout cleanly', async () => {
-  assert.equal(GPS_TIMEOUT_MS, 8000);
+test('requestMandatoryGpsLocation reverse-geocodes with 10s high-accuracy and blocks denied/unavailable/timeout', async () => {
+  assert.equal(GPS_TIMEOUT_MS, 10000);
   assert.equal(GPS_DENIED_LABEL, 'Not Allowed');
   let capturedGeoOptions: { timeout?: number; enableHighAccuracy?: boolean } | undefined;
-  const allowed = await requestExactGpsLocation({
+  const allowed = await requestMandatoryGpsLocation({
     geolocation: {
       getCurrentPosition: (ok, _err, opts) => {
         capturedGeoOptions = opts;
-        ok({ coords: { latitude: 28.613939, longitude: 77.209021 } });
+        ok({ coords: { latitude: 28.986573, longitude: 79.426351 } });
       },
     },
     fetchFn: (async (url: RequestInfo | URL) => {
       assert.ok(String(url).includes('nominatim.openstreetmap.org/reverse'));
+      return new Response(
+        JSON.stringify({
+          address: {
+            city: 'Rudrapur',
+            state: 'Uttarakhand',
+            postcode: '263153',
+          },
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch,
+  });
+  assert.equal(allowed.ok, true);
+  assert.equal(allowed.exactGps, '28.986573, 79.426351 (Rudrapur, Uttarakhand 263153)');
+  assert.equal(capturedGeoOptions?.timeout, 10000);
+  assert.equal(capturedGeoOptions?.enableHighAccuracy, true);
+
+  const suburbAllowed = await requestExactGpsLocation({
+    geolocation: {
+      getCurrentPosition: (ok) => {
+        ok({ coords: { latitude: 28.613939, longitude: 77.209021 } });
+      },
+    },
+    fetchFn: (async () => {
       return new Response(
         JSON.stringify({
           address: {
@@ -157,20 +183,34 @@ test('requestExactGpsLocation reverse-geocodes allowed coords with 8s high-accur
       );
     }) as typeof fetch,
   });
-  assert.equal(allowed, '28.613939, 77.209021 | Connaught Place, New Delhi, 110001');
-  assert.equal(capturedGeoOptions?.timeout, 8000);
-  assert.equal(capturedGeoOptions?.enableHighAccuracy, true);
+  assert.equal(suburbAllowed, '28.613939, 77.209021 (Connaught Place, New Delhi 110001)');
 
-  const denied = await requestExactGpsLocation({
+  const denied = await requestMandatoryGpsLocation({
     geolocation: {
       getCurrentPosition: (_ok, err) => {
-        err?.();
+        err?.({ code: 1, message: 'User denied Geolocation' });
       },
     },
   });
-  assert.equal(denied, GPS_DENIED_LABEL);
+  assert.equal(denied.ok, false);
+  if (!denied.ok) {
+    assert.equal(denied.reason, 'denied');
+    assert.equal(denied.message, LOCATION_REQUIRED_MESSAGE);
+  }
 
-  const timedOut = await requestExactGpsLocation({
+  const unavailable = await requestMandatoryGpsLocation({
+    geolocation: {
+      getCurrentPosition: (_ok, err) => {
+        err?.({ code: 2, message: 'Position unavailable' });
+      },
+    },
+  });
+  assert.equal(unavailable.ok, false);
+  if (!unavailable.ok) {
+    assert.equal(unavailable.reason, 'unavailable');
+  }
+
+  const timedOut = await requestMandatoryGpsLocation({
     timeoutMs: 30,
     geolocation: {
       getCurrentPosition: () => {
@@ -178,7 +218,17 @@ test('requestExactGpsLocation reverse-geocodes allowed coords with 8s high-accur
       },
     },
   });
-  assert.equal(timedOut, GPS_DENIED_LABEL);
+  assert.equal(timedOut.ok, false);
+  if (!timedOut.ok) {
+    assert.equal(timedOut.reason, 'timeout');
+  }
+
+  const unsupported = await requestMandatoryGpsLocation({
+    geolocation: null,
+  });
+  assert.equal(unsupported.ok, true);
+  assert.equal(unsupported.exactGps, GPS_UNSUPPORTED_LABEL);
+  assert.equal(unsupported.hardwareUnsupported, true);
 
   assert.equal(formatReverseGeocodeAddress(12.9716, 77.5946, null), '12.971600, 77.594600');
 
@@ -213,7 +263,7 @@ test('requestExactGpsLocation reverse-geocodes allowed coords with 8s high-accur
     port: '51742',
     location: 'Mumbai, Maharashtra, India',
     device: 'Safari on macOS',
-    exactGps: GPS_DENIED_LABEL,
+    exactGps: GPS_UNSUPPORTED_LABEL,
   });
 });
 
@@ -354,9 +404,19 @@ test('account storage, hidden admin backup with metadata, login verification, an
   assert.equal(storage.getItem(AUTH_ACCOUNTS_STORAGE_KEY)?.includes('StrongPass123'), false);
   assert.equal(storage.getItem(AUTH_SESSION_STORAGE_KEY)?.includes(pwHash), false);
 
-  const guest = createGuestSession('2026-12-26T10:06:00.000Z');
-  assert.equal(guest.isGuest, true);
-  saveStoredSession(guest, storage);
+  // Legacy guest sessions stored in localStorage must be rejected and cleared
+  storage.setItem(
+    AUTH_SESSION_STORAGE_KEY,
+    JSON.stringify({
+      fullName: 'Guest Explorer',
+      email: 'guest@vortex.local',
+      isGuest: true,
+      signedInAt: '2026-12-26T10:06:00.000Z',
+    }),
+  );
+  assert.equal(loadStoredSession(storage), null);
+  assert.equal(storage.getItem(AUTH_SESSION_STORAGE_KEY), null);
+
   clearStoredSession(storage);
   assert.equal(loadStoredSession(storage), null);
   assert.equal(loadAdminBackupUsers(storage).length, 1);
@@ -488,7 +548,7 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
   assert.equal(unifiedRes.metadata.ipv6, '2409:4050:1234::56');
   assert.equal(unifiedRes.metadata.port, '49152');
   assert.equal(unifiedRes.metadata.location, 'Mumbai, Maharashtra, India');
-  assert.equal(unifiedRes.metadata.exactGps, '19.076090, 72.877426 | Bandra, Mumbai, 400050');
+  assert.equal(unifiedRes.metadata.exactGps, '19.076090, 72.877426 (Bandra, Mumbai 400050)');
   const parsedUnified = new URL(unifiedUrl);
   assert.equal(parsedUnified.searchParams.get('event'), 'login');
   assert.equal(parsedUnified.searchParams.get('ipAddress'), '157.48.10.22');
@@ -498,23 +558,22 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
   assert.equal(parsedUnified.searchParams.get('location'), 'Mumbai, Maharashtra, India');
   assert.equal(
     parsedUnified.searchParams.get('exactGps'),
-    '19.076090, 72.877426 | Bandra, Mumbai, 400050',
+    '19.076090, 72.877426 (Bandra, Mumbai 400050)',
   );
 
-  // Guest Mode sync skips GPS prompt and sends exact Guest placeholder fields + ipv4/ipv6/port
+  // preCapturedGps reuses the verified GPS reading without prompting geolocation a second time
   let geoCalled = false;
-  let guestSyncUrl = '';
-  const guestRes = await syncUserToSheet(
+  let preCapturedUrl = '';
+  const preCapturedRes = await syncUserToSheet(
     {
-      fullName: 'Guest User',
-      phone: 'Guest',
-      email: 'guest@vortex.ai',
-      passwordHash: 'GUEST_MODE',
-      event: 'guest',
+      fullName: 'Ananya Joshi',
+      phone: '+91 98765 11223',
+      email: 'ananya@gmail.com',
+      passwordHash,
+      event: 'signup',
     },
     {
-      skipGpsPrompt: true,
-      defaultGpsLabel: 'Guest / Not Prompted',
+      preCapturedGps: '28.986573, 79.426351 (Rudrapur, Uttarakhand 263153)',
       userAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/126.0',
       geolocation: {
         getCurrentPosition: () => {
@@ -528,8 +587,8 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
             JSON.stringify({
               success: true,
               ip: '157.48.10.99',
-              city: 'Delhi',
-              region: 'Delhi',
+              city: 'Rudrapur',
+              region: 'Uttarakhand',
               country: 'India',
             }),
             { status: 200 },
@@ -544,20 +603,23 @@ test('syncUserToGoogleSheet includes all metadata query params with GET no-cors 
         if (s.includes('/api/client-info')) {
           return new Response(JSON.stringify({ port: '443' }), { status: 200 });
         }
-        guestSyncUrl = s;
+        preCapturedUrl = s;
         return new Response(null, { status: 200 });
       }) as typeof fetch,
     },
   );
   assert.equal(geoCalled, false);
-  assert.equal(guestRes.delivered, true);
-  const parsedGuest = new URL(guestSyncUrl);
-  assert.equal(parsedGuest.searchParams.get('fullName'), 'Guest User');
-  assert.equal(parsedGuest.searchParams.get('phone'), 'Guest');
-  assert.equal(parsedGuest.searchParams.get('email'), 'guest@vortex.ai');
-  assert.equal(parsedGuest.searchParams.get('passwordHash'), 'GUEST_MODE');
-  assert.equal(parsedGuest.searchParams.get('exactGps'), 'Guest / Not Prompted');
-  assert.equal(parsedGuest.searchParams.get('ipv4'), '157.48.10.99');
-  assert.equal(parsedGuest.searchParams.get('ipv6'), 'Not Available');
-  assert.equal(parsedGuest.searchParams.get('port'), '443');
+  assert.equal(preCapturedRes.delivered, true);
+  const parsedPre = new URL(preCapturedUrl);
+  assert.equal(parsedPre.searchParams.get('fullName'), 'Ananya Joshi');
+  assert.equal(parsedPre.searchParams.get('phone'), '+91 98765 11223');
+  assert.equal(parsedPre.searchParams.get('email'), 'ananya@gmail.com');
+  assert.equal(parsedPre.searchParams.get('passwordHash'), passwordHash);
+  assert.equal(
+    parsedPre.searchParams.get('exactGps'),
+    '28.986573, 79.426351 (Rudrapur, Uttarakhand 263153)',
+  );
+  assert.equal(parsedPre.searchParams.get('ipv4'), '157.48.10.99');
+  assert.equal(parsedPre.searchParams.get('ipv6'), 'Not Available');
+  assert.equal(parsedPre.searchParams.get('port'), '443');
 });

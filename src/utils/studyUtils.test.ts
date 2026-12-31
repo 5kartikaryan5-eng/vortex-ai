@@ -92,6 +92,15 @@ test('buildStudySystemInstruction adapts tone and language to grade, board, and 
   assert.equal(/Time Management/i.test(jeeStrategy), true);
   assert.equal(/Team Vortex/i.test(jeeStrategy), true);
   assert.equal(/Kartik Aryan/i.test(jeeStrategy), true);
+
+  const autoLangPrompt = buildStudySystemInstruction({
+    board: 'CBSE',
+    grade: 'Class 10',
+    subject: 'Physics',
+    language: 'Auto',
+    tab: 'explainer',
+  });
+  assert.equal(/Automatically detect the exact language and script/i.test(autoLangPrompt), true);
 });
 
 test('parseStudyQuizPayload extracts fenced JSON questions safely', () => {

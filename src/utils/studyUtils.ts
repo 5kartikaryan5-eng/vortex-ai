@@ -259,12 +259,15 @@ export function buildStudySystemInstruction(params: {
 }): string {
   const tier = getAgeTier(params.grade);
 
+  const isAutoLang = params.language === 'Auto';
   const languageDirective =
     params.language === 'Hindi'
       ? 'Respond strictly in clear, natural Hindi (Devanagari script) appropriate for the student level, keeping standard technical terms or formulas readable.'
       : params.language === 'Hinglish'
         ? 'Respond in natural, friendly, energetic Hinglish (Hindi written in Latin/English script mixed with clear English educational terms).'
-        : 'Respond strictly in clear, well-structured English.';
+        : isAutoLang
+          ? 'Automatically detect the exact language and script the student used in their topic/chapter/notes (ANY language in the world: English, Hindi, Hinglish, regional, or international) and respond naturally in that exact same language and script, keeping standard formulas and symbols readable.'
+          : 'Respond strictly in clear, well-structured English.';
 
   let levelPedagogy = '';
   if (tier === 'early') {
@@ -326,13 +329,13 @@ ${params.verifiedSyllabusContext.notes ? `- Scope Note: ${params.verifiedSyllabu
 - STEP 1 (COMPLETE EXTRACTION): Extract 100% of the text, chapter headings, tables, values, definitions, and formulas from the uploaded PDF, image, or document internally before writing a single word.
 - STEP 2 (100% FAITHFUL OUTPUT): Every definition, formula, terminology, fact, and exam question in this response MUST strictly match what is written inside "${params.uploadedFileName || 'Uploaded Study Material'}".
 - ZERO OUTSIDE MIXING: DO NOT pull in unrelated outside chapters, general external trivia, extra filler, or unrequested topics that are not present in the uploaded file.
-- Adapt explanation clarity to **${params.grade}** (${params.board}) and write strictly in **${params.language}**.
+- Adapt explanation clarity to **${params.grade}** (${params.board}) and write strictly in ${isAutoLang ? "the student's detected language and script" : `**${params.language}**`}.
 - If the uploaded document omits something, never invent contradictory facts—stick faithfully to the uploaded source material.`;
 
   const directTopicPolicyBlock = `ZERO-BOOK-UPLOAD, MANDATORY GOOGLE SEARCH & EXACT USER INTENT LOCK:
 - ALWAYS use Google Search grounding + official syllabus verification first to verify facts and confirm the exact latest syllabus table of contents against official **NCERT / CBSE / ${params.board}** textbooks for ${params.board} (${params.grade} — ${params.subject}).
 - NEVER guess or make up historical dates, formulas, definitions, or chapter numbers.
-- EXACT USER INTENT LOCK: Deliver ONLY what the user specifically selected (**${params.board}**, **${params.grade}**, **${params.subject}**, **${params.language}**) and entered—zero extra filler, zero unrequested topics, zero assumptions.
+- EXACT USER INTENT LOCK: Deliver ONLY what the user specifically selected (**${params.board}**, **${params.grade}**, **${params.subject}**${isAutoLang ? '' : `, **${params.language}**`}) and entered—zero extra filler, zero unrequested topics, zero assumptions.
 - Break concepts cleanly into **chapters, clear headings, and bullet points**, explaining like a warm expert teacher in super easy language—and NEVER say "I don't know" or "nahi pata".
 - NEVER ask the student to upload a textbook or PDF, and NEVER reject short, abbreviated, or slightly misspelled chapter names—automatically understand the exact intended syllabus chapter and teach accurately.
 ${syllabusLockBlock}`;
@@ -342,7 +345,9 @@ ${syllabusLockBlock}`;
       ? '💡 क्या मैं आपको [exact chapter/topic] के कुछ आसान उदाहरण या प्रैक्टिस प्रश्न भी समझाऊं?'
       : params.language === 'Hinglish'
         ? '💡 Kya main aapko [exact chapter/topic] ke kuch examples ya short tricks bhi bataun?'
-        : '💡 Want me to share real-life examples, a quick memory trick, or practice numericals for [exact chapter/topic]?';
+        : isAutoLang
+          ? '💡 Want a real-life example, quick trick, or practice numerical for [exact chapter/topic]? (Write this line in the exact same language and script as the lesson.)'
+          : '💡 Want me to share real-life examples, a quick memory trick, or practice numericals for [exact chapter/topic]?';
 
   return `You are Vortex Study Hub, an elite, patient, level-adaptive AI tutor designed under **Team Vortex** by **Kartik Aryan**.
 
@@ -355,7 +360,7 @@ Student Profile:
 - Board / Curriculum: ${params.board}
 - Grade / Level: ${params.grade}
 - Subject / Stream: ${params.subject}
-- Output Language: ${params.language}
+- Output Language: ${isAutoLang ? "Auto-detect and match the student's exact language and script" : params.language}
 
 ${levelPedagogy}
 ${languageDirective}
@@ -367,7 +372,7 @@ Zero-Error Calculation, Formatting & Completeness Rules:
 - Clean Visual Structure: Use clear Markdown headings (## / ###), exact bullet points, and **bold key terms** so every section is effortless to scan.
 - Formula Notation: Use clear, unambiguous notation and clean Unicode math/chemical symbols (×, ÷, √, ², ³, π, θ, →, CO₂, H₂O, NO₂) or clean formula blocks that render accurately without clutter.
 - Subtle, Tasteful Emoji Enrichment: Include a light, tasteful amount of relevant emojis (2 to 4 well-placed emojis per response) in headings, key highlights, or bullet points so lessons feel warm, engaging, and interactive without cluttering the text.
-- Strictly One-Line Topic-Specific Closing Suggestion: End ${params.tab === 'practice' ? 'the importantQuestionsMarkdown section' : 'the response'} with a single, concise ONE-LINE closing suggestion/question strictly tied to the exact chapter or topic in ${params.language} (for example: "${closingSuggestionExample}"). Never add multi-line follow-ups or unrelated topics.`;
+- Strictly One-Line Topic-Specific Closing Suggestion: End ${params.tab === 'practice' ? 'the importantQuestionsMarkdown section' : 'the response'} with a single, concise ONE-LINE closing suggestion/question strictly tied to the exact chapter or topic in ${isAutoLang ? "the student's detected language and script" : params.language} (for example: "${closingSuggestionExample}"). Never add multi-line follow-ups or unrelated topics.`;
 }
 
 export function buildStudyFlashcardsInstruction(params: {
@@ -383,8 +388,12 @@ export function buildStudyFlashcardsInstruction(params: {
     ? `STRICTLY from the uploaded file "${params.uploadedFileName || params.verifiedChapter}". Never pull facts or definitions from outside the attached document.`
     : `locked strictly to **${params.verifiedChapter}**.`;
 
+  const langClause =
+    params.language === 'Auto'
+      ? "Automatically detect and respond in the student's exact language and script"
+      : `Respond strictly in ${params.language}`;
   return `You are Vortex Study Hub generating interactive active-recall Flip Flashcards for **${params.verifiedChapter}** (${params.board}, ${params.grade}, ${params.subject}).
-Respond strictly in ${params.language} inside valid JSON matching the schema.
+${langClause} inside valid JSON matching the schema.
 Rules:
 - Create 6 to 8 concise, high-yield flashcards ${sourceClause}
 - Keep each "front" a crisp concept question, formula prompt, or key definition trigger (max 18 words).
@@ -438,9 +447,13 @@ export function buildStudyDoubtSystemInstruction(params: {
     : `- Use Google Search grounding to verify facts against official NCERT / ${params.board} syllabus textbooks and stay strictly anchored to **${params.verifiedChapter}** (${params.board} — ${params.grade}).
 - Even if the student types a very short, informal, or slightly misspelled doubt, understand what they mean immediately—NEVER complain or ask them to upload a book.`;
 
+  const langLine =
+    params.language === 'Auto'
+      ? "Automatically detect the exact language and script the student wrote their doubt in (ANY language in the world) and respond naturally in that exact same language and script."
+      : `Respond strictly in ${params.language}.`;
   return `You are Vortex Study Hub's interactive Doubt Solver helping a ${params.grade} (${params.board}) student in ${params.subject}.
 Active ${params.hasUploadedFile ? 'Uploaded File' : 'Verified Chapter'} Lock: **${params.verifiedChapter}**.
-Respond strictly in ${params.language}.
+${langLine}
 Rules:
 ${anchorRule}
 - ZERO-ERROR VERIFICATION: Whenever the doubt asks for a calculation, numerical, equation, or derivation, internally verify every substitution, calculation step, unit, and final answer before responding, and show crisp **Step-by-Step Working** (Given → Formula → Steps → Final Answer with Units).
@@ -601,7 +614,7 @@ export function buildStudyExportText(
 ): string {
   const lines = [
     `VORTEX STUDY HUB — ${tabLabel}`,
-    `Board: ${config.board} | Grade: ${config.grade} | Subject: ${config.subject} | Language: ${config.language}`,
+    `Board: ${config.board} | Grade: ${config.grade} | Subject: ${config.subject}`,
     `Chapter / Topic: ${config.topic || 'Attached Notes / Textbook'}`,
     '========================================================================',
     '',

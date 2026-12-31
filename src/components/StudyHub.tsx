@@ -24,7 +24,6 @@ import type {
   StudyConfig,
   StudyDoubtItem,
   StudyFlashcard,
-  StudyLanguage,
   StudySessionSnapshot,
   StudySubject,
   StudyTabId,
@@ -41,7 +40,6 @@ import {
   getTopicSuggestions,
   makeStudyCacheKey,
   normalizeChapterInput,
-  STUDY_LANGUAGES,
   STUDY_SUBJECTS,
   STUDY_TABS,
 } from '../utils/studyUtils';
@@ -68,7 +66,7 @@ const DEFAULT_CONFIG: StudyConfig = {
   grade: 'Class 10',
   subject: 'Physics',
   topic: '',
-  language: 'English',
+  language: 'Auto',
 };
 
 function loadStoredConfig(): StudyConfig {
@@ -81,7 +79,7 @@ function loadStoredConfig(): StudyConfig {
       grade: parsed.grade || DEFAULT_CONFIG.grade,
       subject: parsed.subject || DEFAULT_CONFIG.subject,
       topic: typeof parsed.topic === 'string' ? parsed.topic : '',
-      language: parsed.language || DEFAULT_CONFIG.language,
+      language: 'Auto',
     };
   } catch {
     return DEFAULT_CONFIG;
@@ -607,9 +605,7 @@ export function StudyHub({
 
   const handleListenAloud = () => {
     if (!activeOutput) return;
-    speakIndianTts('study-aloud', activeOutput.content, {
-      hintLanguage: config.language,
-    });
+    speakIndianTts('study-aloud', activeOutput.content);
   };
 
   const handleDownloadTxt = () => {
@@ -688,7 +684,7 @@ export function StudyHub({
         className="vortex-glass rounded-2xl border border-white/10 p-4 sm:p-5 shadow-[0_14px_40px_rgba(0,0,0,0.5)]"
       >
         <form onSubmit={handleSubmitTopic} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             {/* Board / Curriculum */}
             <div>
               <label
@@ -766,35 +762,6 @@ export function StudyHub({
                   </option>
                 ))}
               </select>
-            </div>
-
-            {/* Language Selector */}
-            <div>
-              <span className="mb-1.5 block text-xs font-semibold text-neutral-300">
-                Explanation Language
-              </span>
-              <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/12 bg-[#141419] p-1">
-                {STUDY_LANGUAGES.map((lang) => {
-                  const active = config.language === lang;
-                  return (
-                    <button
-                      key={lang}
-                      type="button"
-                      data-testid={`study-lang-${lang}`}
-                      onClick={() =>
-                        setConfig((prev) => ({ ...prev, language: lang as StudyLanguage }))
-                      }
-                      className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
-                        active
-                          ? 'bg-[#2563EB]/25 text-white border border-[#3B82F6]/70 shadow-[0_0_12px_rgba(37,99,235,0.3)]'
-                          : 'border border-transparent text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           </div>
 
@@ -1062,7 +1029,7 @@ export function StudyHub({
                       Crafting your {currentTabMeta.shortLabel} for {config.grade}...
                     </p>
                     <p className="mt-0.5 text-xs text-neutral-400">
-                      Adapting depth, examples &amp; {config.board} alignment in {config.language}
+                      Adapting depth, examples &amp; {config.board} alignment to your language
                     </p>
                   </div>
                 </div>
@@ -1153,7 +1120,7 @@ export function StudyHub({
                     </h3>
                     <p className="text-xs text-neutral-400">
                       Stuck on a concept, formula, or numerical in{' '}
-                      <span className="font-medium text-neutral-200">{activeVerifiedChapter}</span>? Ask freely in English, Hindi, or Hinglish.
+                      <span className="font-medium text-neutral-200">{activeVerifiedChapter}</span>? Ask freely in any language.
                     </p>
                   </div>
                 </div>
@@ -1227,7 +1194,6 @@ export function StudyHub({
               <StudyRoutinePlanner
                 board={config.board}
                 grade={config.grade}
-                language={config.language}
               />
             </Suspense>
           </ModuleErrorBoundary>

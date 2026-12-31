@@ -25,11 +25,10 @@ interface SpeechRecognitionLike {
 
 type SpeechCtor = new () => SpeechRecognitionLike;
 
-export type VoiceLang = 'en-IN' | 'hi-IN';
+export type VoiceLang = 'auto' | 'en-IN' | 'hi-IN';
 
 export function useVoiceInput(onTranscript: (text: string) => void) {
   const [isListening, setIsListening] = useState(false);
-  const [voiceLang, setVoiceLang] = useState<VoiceLang>('en-IN');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const onTranscriptRef = useRef(onTranscript);
@@ -69,7 +68,9 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       const recognition = new SpeechRecognition();
       recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = langOverride ?? voiceLang;
+      if (langOverride && langOverride !== 'auto') {
+        recognition.lang = langOverride;
+      }
 
       let finalText = '';
 
@@ -111,7 +112,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
         setIsListening(false);
       }
     },
-    [isListening, stopListening, voiceLang],
+    [isListening, stopListening],
   );
 
   useEffect(() => {
@@ -126,8 +127,6 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
 
   return {
     isListening,
-    voiceLang,
-    setVoiceLang,
     voiceError,
     clearVoiceError: () => setVoiceError(null),
     startListening,

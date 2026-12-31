@@ -1,7 +1,9 @@
 import { memo, useState } from 'react';
 import {
   Check,
+  Code2,
   GraduationCap,
+  LayoutGrid,
   LogOut,
   MessageSquare,
   PanelLeftClose,
@@ -32,6 +34,170 @@ interface SidebarProps {
   onDeleteSession: (id: string) => void;
 }
 
+interface SidebarSessionRowProps {
+  session: ChatSession;
+  isActive: boolean;
+  isEditing: boolean;
+  draftTitle: string;
+  onDraftTitleChange: (val: string) => void;
+  onStartEdit: (session: ChatSession) => void;
+  onCommitEdit: (id: string) => void;
+  onCancelEdit: () => void;
+  onSelect: (id: string) => void;
+  onDelete: (id: string) => void;
+  onCloseMobile: () => void;
+}
+
+const SidebarSessionRow = memo(function SidebarSessionRow({
+  session,
+  isActive,
+  isEditing,
+  draftTitle,
+  onDraftTitleChange,
+  onStartEdit,
+  onCommitEdit,
+  onCancelEdit,
+  onSelect,
+  onDelete,
+  onCloseMobile,
+}: SidebarSessionRowProps) {
+  return (
+    <div
+      className={`group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 transition-all ${
+        isActive
+          ? 'border-white/20 bg-[#1B1B22] text-white'
+          : 'border-transparent text-neutral-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-neutral-100'
+      }`}
+    >
+      {isEditing ? (
+        <form
+          className="flex flex-1 items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onCommitEdit(session.id);
+          }}
+        >
+          <input
+            type="text"
+            value={draftTitle}
+            onChange={(e) => onDraftTitleChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                onCancelEdit();
+              }
+            }}
+            aria-label={`Edit title for ${session.title}`}
+            autoFocus
+            className="min-w-0 flex-1 rounded-lg border border-[#3B82F6]/60 bg-[#0D0D11] px-2 py-1 text-xs text-white focus:outline-none"
+          />
+          <button
+            type="submit"
+            aria-label={`Save title for ${session.title}`}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sky-400 hover:bg-[#2563EB]/20 hover:shadow-[0_0_12px_rgba(59,130,246,0.3)]"
+          >
+            <Check className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            aria-label="Cancel rename"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-white/10"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </form>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(session.id);
+              onCloseMobile();
+            }}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-0.5 text-left focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            {session.kind === 'study' ? (
+              <GraduationCap
+                className={`h-4 w-4 shrink-0 ${
+                  isActive ? 'text-sky-300' : 'text-sky-400/80 group-hover:text-sky-300'
+                }`}
+              />
+            ) : session.kind === 'code' ? (
+              <Code2
+                className={`h-4 w-4 shrink-0 ${
+                  isActive
+                    ? 'text-emerald-300'
+                    : 'text-emerald-400/80 group-hover:text-emerald-300'
+                }`}
+              />
+            ) : session.kind === 'app' ? (
+              <LayoutGrid
+                className={`h-4 w-4 shrink-0 ${
+                  isActive
+                    ? 'text-violet-300'
+                    : 'text-violet-400/80 group-hover:text-violet-300'
+                }`}
+              />
+            ) : (
+              <MessageSquare
+                className={`h-4 w-4 shrink-0 ${
+                  isActive ? 'text-sky-400' : 'text-neutral-500 group-hover:text-neutral-300'
+                }`}
+              />
+            )}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <span className="truncate text-sm font-medium">{session.title}</span>
+              {session.kind === 'study' && (
+                <span
+                  data-testid="study-session-badge"
+                  className="shrink-0 rounded-md border border-sky-400/35 bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200"
+                >
+                  Study
+                </span>
+              )}
+              {session.kind === 'code' && (
+                <span
+                  data-testid="code-session-badge"
+                  className="shrink-0 rounded-md border border-emerald-400/35 bg-emerald-500/18 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-200"
+                >
+                  Code
+                </span>
+              )}
+              {session.kind === 'app' && (
+                <span
+                  data-testid="app-session-badge"
+                  className="shrink-0 rounded-md border border-violet-400/35 bg-violet-500/18 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-200"
+                >
+                  App
+                </span>
+              )}
+            </span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={() => onStartEdit(session)}
+              aria-label={`Rename chat ${session.title}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-[#2563EB]/20 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(session.id)}
+              aria-label={`Delete chat ${session.title}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-rose-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
 export const Sidebar = memo(function Sidebar({
   sessions,
   activeSessionId,
@@ -61,6 +227,8 @@ export const Sidebar = memo(function Sidebar({
     }
     setEditingId(null);
   };
+
+  const cancelEdit = () => setEditingId(null);
 
   const sidebarContent = (
     <aside
@@ -95,12 +263,12 @@ export const Sidebar = memo(function Sidebar({
         </button>
       </div>
 
-      {/* Workspace Mode Toggle: Vortex Chat vs Study Hub */}
+      {/* Workspace Mode Toggle: Chat vs Study vs Code vs Apps */}
       <div className="px-3 pt-3">
         <div
           role="tablist"
           aria-label="Workspace mode"
-          className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-[#141419] p-1"
+          className="grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-[#141419] p-1"
         >
           <button
             type="button"
@@ -111,13 +279,13 @@ export const Sidebar = memo(function Sidebar({
               onSelectWorkspace('chat');
               onCloseMobile();
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+            className={`flex items-center justify-center rounded-lg px-1 py-2 text-[11px] font-semibold transition-all whitespace-nowrap ${
               activeWorkspace === 'chat'
-                ? 'border border-[#3B82F6]/70 bg-[#2563EB]/25 text-white shadow-[0_0_18px_rgba(37,99,235,0.34)] hover:bg-[#2563EB]/32 hover:shadow-[0_0_22px_rgba(59,130,246,0.45)]'
+                ? 'border border-[#3B82F6]/70 bg-[#2563EB]/25 text-white shadow-[0_0_16px_rgba(37,99,235,0.34)] hover:bg-[#2563EB]/32'
                 : 'border border-transparent text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200'
             }`}
           >
-            <span>💬 Vortex Chat</span>
+            <span>Chat</span>
           </button>
           <button
             type="button"
@@ -128,13 +296,47 @@ export const Sidebar = memo(function Sidebar({
               onSelectWorkspace('study');
               onCloseMobile();
             }}
-            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+            className={`flex items-center justify-center rounded-lg px-1 py-2 text-[11px] font-semibold transition-all whitespace-nowrap ${
               activeWorkspace === 'study'
-                ? 'border border-[#3B82F6]/70 bg-[#2563EB]/25 text-white shadow-[0_0_18px_rgba(37,99,235,0.34)] hover:bg-[#2563EB]/32 hover:shadow-[0_0_22px_rgba(59,130,246,0.45)]'
+                ? 'border border-[#3B82F6]/70 bg-[#2563EB]/25 text-white shadow-[0_0_16px_rgba(37,99,235,0.34)] hover:bg-[#2563EB]/32'
                 : 'border border-transparent text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200'
             }`}
           >
-            <span>📚 Study Hub</span>
+            <span>Study</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeWorkspace === 'code'}
+            data-testid="workspace-toggle-code"
+            onClick={() => {
+              onSelectWorkspace('code');
+              onCloseMobile();
+            }}
+            className={`flex items-center justify-center rounded-lg px-1 py-2 text-[11px] font-semibold transition-all whitespace-nowrap ${
+              activeWorkspace === 'code'
+                ? 'border border-[#3B82F6]/70 bg-[#2563EB]/25 text-white shadow-[0_0_16px_rgba(37,99,235,0.34)] hover:bg-[#2563EB]/32'
+                : 'border border-transparent text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200'
+            }`}
+          >
+            <span>Code</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeWorkspace === 'apps'}
+            data-testid="workspace-toggle-apps"
+            onClick={() => {
+              onSelectWorkspace('apps');
+              onCloseMobile();
+            }}
+            className={`flex items-center justify-center rounded-lg px-1 py-2 text-[11px] font-semibold transition-all whitespace-nowrap ${
+              activeWorkspace === 'apps'
+                ? 'border border-violet-400/70 bg-violet-600/25 text-white shadow-[0_0_16px_rgba(139,92,246,0.36)] hover:bg-violet-600/32'
+                : 'border border-transparent text-neutral-400 hover:bg-white/[0.05] hover:text-neutral-200'
+            }`}
+          >
+            <span>Apps</span>
           </button>
         </div>
       </div>
@@ -166,115 +368,22 @@ export const Sidebar = memo(function Sidebar({
             No saved chats yet. Start a prompt to save it here automatically.
           </div>
         ) : (
-          sessions.map((session) => {
-            const isActive = session.id === activeSessionId;
-            const isEditing = editingId === session.id;
-
-            return (
-              <div
-                key={session.id}
-                className={`group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 transition-all ${
-                  isActive
-                    ? 'border-white/20 bg-[#1B1B22] text-white'
-                    : 'border-transparent text-neutral-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-neutral-100'
-                }`}
-              >
-                {isEditing ? (
-                  <form
-                    className="flex flex-1 items-center gap-1.5"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      commitEdit(session.id);
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          setEditingId(null);
-                        }
-                      }}
-                      aria-label={`Edit title for ${session.title}`}
-                      autoFocus
-                      className="min-w-0 flex-1 rounded-lg border border-[#3B82F6]/60 bg-[#0D0D11] px-2 py-1 text-xs text-white focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      aria-label={`Save title for ${session.title}`}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sky-400 hover:bg-[#2563EB]/20 hover:shadow-[0_0_12px_rgba(59,130,246,0.3)]"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(null)}
-                      aria-label="Cancel rename"
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-neutral-400 hover:bg-white/10"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </form>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectSession(session.id);
-                        onCloseMobile();
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left py-0.5 focus-visible:outline-2 focus-visible:outline-sky-400 rounded-md"
-                    >
-                      {session.kind === 'study' ? (
-                        <GraduationCap
-                          className={`h-4 w-4 shrink-0 ${
-                            isActive ? 'text-sky-300' : 'text-sky-400/80 group-hover:text-sky-300'
-                          }`}
-                        />
-                      ) : (
-                        <MessageSquare
-                          className={`h-4 w-4 shrink-0 ${
-                            isActive ? 'text-sky-400' : 'text-neutral-500 group-hover:text-neutral-300'
-                          }`}
-                        />
-                      )}
-                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{session.title}</span>
-                        {session.kind === 'study' && (
-                          <span
-                            data-testid="study-session-badge"
-                            className="shrink-0 rounded-md border border-sky-400/35 bg-[#2563EB]/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-200"
-                          >
-                            Study
-                          </span>
-                        )}
-                      </span>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-                      <button
-                        type="button"
-                        onClick={() => startEditing(session)}
-                        aria-label={`Rename chat ${session.title}`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-[#2563EB]/20 hover:text-sky-300 focus-visible:outline-2 focus-visible:outline-sky-400"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteSession(session.id)}
-                        aria-label={`Delete chat ${session.title}`}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })
+          sessions.map((session) => (
+            <SidebarSessionRow
+              key={session.id}
+              session={session}
+              isActive={session.id === activeSessionId}
+              isEditing={editingId === session.id}
+              draftTitle={editingId === session.id ? draftTitle : ''}
+              onDraftTitleChange={setDraftTitle}
+              onStartEdit={startEditing}
+              onCommitEdit={commitEdit}
+              onCancelEdit={cancelEdit}
+              onSelect={onSelectSession}
+              onDelete={onDeleteSession}
+              onCloseMobile={onCloseMobile}
+            />
+          ))
         )}
       </nav>
 
@@ -302,7 +411,7 @@ export const Sidebar = memo(function Sidebar({
                 data-testid="sidebar-user-subtitle"
                 className="block truncate text-[11px] text-neutral-400"
               >
-                {userSession.isGuest ? 'Guest Mode' : userSession.email}
+                {userSession.email}
               </span>
             </div>
             {onLogout && (

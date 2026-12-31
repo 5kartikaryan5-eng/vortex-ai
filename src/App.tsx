@@ -1,6 +1,6 @@
 import {
   Suspense,
-  lazy,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -8,6 +8,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type RefObject,
 } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
@@ -39,6 +40,7 @@ import {
   createNewSession,
   DEFAULT_MEDIA_NEGATIVE_PROMPT,
   deleteSessionById,
+  detectAnimatePhotoIntent,
   detectImageEditIntent,
   detectImageIntent,
   detectRealTimeQuery,
@@ -56,12 +58,7 @@ import {
   upsertMessageInSessions,
 } from './utils/chatUtils';
 import { buildFallbackProceduralVideoSpec } from './utils/proceduralVideo';
-import {
-  buildFluxRealismUrl,
-  buildGptImageUrl,
-  enhanceImagePromptViaDirector,
-  resolveSafeSeed,
-} from './utils/pollinationsPipeline';
+import type { CinemaSceneSpec } from './utils/cinemaCanvas';
 import {
   MAX_CONTEXT_MESSAGES,
   MAX_SILENT_RETRIES_PER_MODEL,
@@ -70,7 +67,6 @@ import {
   toFriendlyClientErrorMessage,
   trimChatContext,
 } from './utils/resilience';
-import { GalaxyBackground } from './components/GalaxyBackground';
 import { Sidebar } from './components/Sidebar';
 import { STARTER_CARDS, WelcomeScreen, type StarterCard } from './components/WelcomeScreen';
 import { MessageBubble } from './components/MessageBubble';
@@ -99,7 +95,12 @@ import {
 import { useIndianTts } from './hooks/useIndianTts';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import type { StudySessionSnapshot, WorkspaceView } from './types/study';
+import type { CodeSessionSnapshot } from './types/code';
+import type { AppBuilderSessionSnapshot } from './types/appBuilder';
 import { upsertStudySessionInList } from './utils/studySession';
+import { isAdRefreshAllowed, upsertCodeSessionInList } from './utils/codeLab';
+import { upsertAppSessionInList } from './utils/appGenerator';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
   classifyUiSoundKind,
   loadUiSoundsMuted,
@@ -109,10 +110,19 @@ import {
   unlockUiAudioContext,
 } from './utils/uiSounds';
 
-const StudyHub = lazy(() =>
+const GalaxyBackground = lazyWithRetry(() =>
+  import('./components/GalaxyBackground').then((m) => ({ default: m.GalaxyBackground })),
+);
+const StudyHub = lazyWithRetry(() =>
   import('./components/StudyHub').then((m) => ({ default: m.StudyHub })),
 );
-const VortexLiveModal = lazy(() =>
+const VortexCodeHub = lazyWithRetry(() =>
+  import('./components/VortexCodeHub').then((m) => ({ default: m.VortexCodeHub })),
+);
+const AppGeneratorHub = lazyWithRetry(() =>
+  import('./components/AppGeneratorHub').then((m) => ({ default: m.AppGeneratorHub })),
+);
+const VortexLiveModal = lazyWithRetry(() =>
   import('./components/VortexLiveModal').then((m) => ({ default: m.VortexLiveModal })),
 );
 
@@ -158,6 +168,66 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
+interface ChatMessageListProps {
+  sessionId: string;
+  messages: ChatMessage[];
+  streamingMessageId: string | null;
+  speakingMessageId: string | null;
+  isSpaceActive: boolean;
+  isGenerating: boolean;
+  showFirstReplySpacePrompt: boolean;
+  firstAssistantMessageId: string | null;
+  messagesEndRef: RefObject<HTMLDivElement | null>;
+  onToggleSpeak: (message: ChatMessage) => void;
+  onRegenerate: (assistantMessageId: string) => void;
+  onChangeResponseLength: (assistantMsg: ChatMessage, targetLength: ResponseLengthMode) => void;
+  onSpaceChoice: (sessionId: string, choice: 'keep' | 'clean') => void;
+}
+
+const ChatMessageList = memo(function ChatMessageList({
+  sessionId,
+  messages,
+  streamingMessageId,
+  speakingMessageId,
+  isSpaceActive,
+  isGenerating,
+  showFirstReplySpacePrompt,
+  firstAssistantMessageId,
+  messagesEndRef,
+  onToggleSpeak,
+  onRegenerate,
+  onChangeResponseLength,
+  onSpaceChoice,
+}: ChatMessageListProps) {
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 py-6 sm:py-8">
+      {messages.map((msg) => (
+        <div key={msg.id} className="space-y-4">
+          <ModuleErrorBoundary name="Message Card" compact resetKeys={[msg.id, msg.content.length]}>
+            <MessageBubble
+              message={msg}
+              isStreaming={streamingMessageId === msg.id}
+              isSpeaking={speakingMessageId === msg.id}
+              is3DSpaceActive={isSpaceActive}
+              isAnyGenerating={isGenerating}
+              onToggleSpeak={onToggleSpeak}
+              onRegenerate={onRegenerate}
+              onChangeResponseLength={onChangeResponseLength}
+            />
+          </ModuleErrorBoundary>
+          {showFirstReplySpacePrompt && firstAssistantMessageId === msg.id && (
+            <SpacePermissionPrompt
+              onKeep3DSpace={() => onSpaceChoice(sessionId, 'keep')}
+              onCleanDarkMode={() => onSpaceChoice(sessionId, 'clean')}
+            />
+          )}
+        </div>
+      ))}
+      <div ref={messagesEndRef} />
+    </div>
+  );
+});
+
 export default function App() {
   const [authSession, setAuthSession] = useState<VortexAuthSession | null>(loadStoredSession);
   const [sessions, setSessions] = useState<ChatSession[]>(loadStoredSessions);
@@ -183,6 +253,14 @@ export default function App() {
     null,
   );
   const [studyInstanceKey, setStudyInstanceKey] = useState<number>(0);
+  const [activeCodeSessionId, setActiveCodeSessionId] = useState<string | null>(null);
+  const [activeCodeSnapshot, setActiveCodeSnapshot] = useState<CodeSessionSnapshot | null>(null);
+  const [codeInstanceKey, setCodeInstanceKey] = useState<number>(0);
+  const [activeAppSessionId, setActiveAppSessionId] = useState<string | null>(null);
+  const [activeAppSnapshot, setActiveAppSnapshot] = useState<AppBuilderSessionSnapshot | null>(
+    null,
+  );
+  const [appInstanceKey, setAppInstanceKey] = useState<number>(0);
 
   const [inputValue, setInputValue] = useState<string>('');
   const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
@@ -210,8 +288,6 @@ export default function App() {
 
   const {
     isListening,
-    voiceLang,
-    setVoiceLang,
     voiceError,
     clearVoiceError,
     startListening,
@@ -380,6 +456,11 @@ export default function App() {
                 (sIdx > 0 || mIdx < list.length - 2)
                   ? undefined
                   : msg.generatedImageUrl,
+              originalImageUrl:
+                msg.originalImageUrl?.startsWith('data:image/') &&
+                (sIdx > 0 || mIdx < list.length - 2)
+                  ? undefined
+                  : msg.originalImageUrl,
               attachments: msg.attachments?.map((att) => ({
                 ...att,
                 base64Data: undefined,
@@ -394,7 +475,7 @@ export default function App() {
       }
     };
 
-    const delayMs = isGenerating ? 450 : 0;
+    const delayMs = isGenerating ? 450 : 180;
     const timer = window.setTimeout(saveSessions, delayMs);
     return () => window.clearTimeout(timer);
   }, [isGenerating, sessions]);
@@ -427,13 +508,15 @@ export default function App() {
 
   const showFirstReplySpacePrompt = Boolean(
     activeSession &&
+      (!activeSession.kind || activeSession.kind === 'chat') &&
       (activeSession.spacePreference ?? 'undecided') === 'undecided' &&
       !isGenerating &&
       firstAssistantMessage &&
       !firstAssistantMessage.isError &&
-      (firstAssistantMessage.content.trim().length > 0 ||
+      ((firstAssistantMessage.content ?? '').trim().length > 0 ||
         Boolean(firstAssistantMessage.generatedImageUrl) ||
-        Boolean(firstAssistantMessage.proceduralVideo)) &&
+        Boolean(firstAssistantMessage.proceduralVideo) ||
+        Boolean(firstAssistantMessage.cinemaScene)) &&
       activeSession.messages.filter((m) => m.role === 'user').length === 1,
   );
 
@@ -572,12 +655,14 @@ export default function App() {
     };
   }, [activeModeTimerEnabled]);
 
-  // Auto-resize textarea
+  // Auto-resize textarea smoothly up to max-h-32 (128px) without ugly scrollbars
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+    const nextHeight = Math.min(el.scrollHeight, 128);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 128 ? 'auto' : 'hidden';
   }, [inputValue]);
 
   const handleToggleSpeak = useCallback(
@@ -631,8 +716,13 @@ export default function App() {
         setActiveStudySnapshot(null);
         setStudyInstanceKey((k) => k + 1);
       }
+      if (activeCodeSessionId === id) {
+        setActiveCodeSessionId(null);
+        setActiveCodeSnapshot(null);
+        setCodeInstanceKey((k) => k + 1);
+      }
     },
-    [activeSessionId, activeStudySessionId],
+    [activeCodeSessionId, activeSessionId, activeStudySessionId],
   );
 
   const handleRenameSession = useCallback((id: string, title: string) => {
@@ -733,20 +823,23 @@ export default function App() {
       );
       const hasImageAttachment = Boolean(attachedImage);
       const isRewrite = Boolean(rewriteTarget?.previousAnswer?.trim());
+      const isAnimatePhotoTask =
+        !isRewrite && detectAnimatePhotoIntent(userPromptText, hasImageAttachment);
       const isImageEditTask =
         !isRewrite &&
+        !isAnimatePhotoTask &&
         detectImageEditIntent(userPromptText, hasImageAttachment, forceImageMode);
       const isVideoTask =
         !isRewrite &&
-        !isImageEditTask &&
-        !forceImageMode &&
-        !hasImageAttachment &&
-        detectVideoIntent(userPromptText, forceVideoMode);
+        (isAnimatePhotoTask ||
+          (!isImageEditTask &&
+            !forceImageMode &&
+            !hasImageAttachment &&
+            detectVideoIntent(userPromptText, forceVideoMode)));
       const isImageTask =
         !isRewrite &&
         !isVideoTask &&
-        (isImageEditTask ||
-          (!hasImageAttachment && detectImageIntent(userPromptText, forceImageMode)));
+        (isImageEditTask || detectImageIntent(userPromptText, forceImageMode));
       const isRealTimeTask =
         !isRewrite && !isImageTask && !isVideoTask && detectRealTimeQuery(userPromptText);
 
@@ -788,14 +881,19 @@ export default function App() {
           const cleanTopic =
             cleanExactVideoPrompt(userPromptText) ||
             userPromptText.trim() ||
-            'Futuristic cyber samurai gliding through neon rain';
+            'Cinematic glowing cosmic horizon with smooth motion';
 
           let enhancedVideoPrompt = cleanTopic;
           let videoAspectRatio: '16:9' | '9:16' =
             resolveMediaAspectRatio(userPromptText || cleanTopic, '16:9') === '9:16'
               ? '9:16'
               : '16:9';
-          let videoNegativePrompt = DEFAULT_MEDIA_NEGATIVE_PROMPT;
+          const videoNegativePrompt = DEFAULT_MEDIA_NEGATIVE_PROMPT;
+          const refPhotoDataUrl = attachedImage?.base64Data
+            ? attachedImage.base64Data.startsWith('data:image/')
+              ? attachedImage.base64Data
+              : `data:${attachedImage.mimeType || 'image/png'};base64,${attachedImage.base64Data}`
+            : attachedImage?.previewUrl || '';
 
           setSessions((prev) =>
             upsertMessageInSessions(prev, targetSessionId, {
@@ -804,35 +902,126 @@ export default function App() {
               enhancedPrompt: enhancedVideoPrompt,
               aspectRatio: videoAspectRatio,
               negativePrompt: videoNegativePrompt,
-              videoProgressText:
-                '✨ Enhancing idea into 4K cinematic video prompt...',
+              videoProgressText: 'Vortex Cinema Engine is rendering your animation...',
             }),
           );
 
           try {
-            const prepRes = await fetch('/api/prepare-video-prompt', {
+            const payload: Record<string, unknown> = {
+              prompt: userPromptText || cleanTopic,
+              aspectRatio: videoAspectRatio,
+            };
+            if (refPhotoDataUrl) {
+              payload.input_image_0 = refPhotoDataUrl;
+            }
+
+            const res = await fetch('/api/chat-video', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                prompt: userPromptText || cleanTopic,
-                aspectRatio: videoAspectRatio,
-              }),
+              body: JSON.stringify(payload),
               signal: controller.signal,
             });
-            if (prepRes.ok) {
-              const prepJson = (await prepRes.json()) as {
+
+            if (res.ok) {
+              const json = (await res.json()) as {
+                kind?: 'cinema_canvas' | 'mp4' | 'photo_animation' | 'procedural';
+                cinemaScene?: CinemaSceneSpec;
+                videoUrl?: string;
+                animatedPhotoUrl?: string;
+                animatedPhotoMotion?: 'zoom_in' | 'zoom_out' | 'pan_left' | 'pan_right' | 'orbit';
+                proceduralVideo?: ProceduralVideoSpec;
                 enhancedPrompt?: string;
-                negativePrompt?: string;
                 aspectRatio?: '16:9' | '9:16';
+                engineLabel?: string;
               };
-              if (prepJson.enhancedPrompt?.trim()) {
-                enhancedVideoPrompt = prepJson.enhancedPrompt.trim();
+
+              if (json.enhancedPrompt?.trim()) enhancedVideoPrompt = json.enhancedPrompt.trim();
+              if (json.aspectRatio === '9:16' || json.aspectRatio === '16:9') {
+                videoAspectRatio = json.aspectRatio;
               }
-              if (prepJson.negativePrompt?.trim()) {
-                videoNegativePrompt = prepJson.negativePrompt.trim();
+
+              if (json.kind === 'cinema_canvas' && json.cinemaScene?.code) {
+                const scene = json.cinemaScene;
+                const fallbackSpec = json.proceduralVideo;
+                setSessions((prev) =>
+                  upsertMessageInSessions(prev, targetSessionId, {
+                    ...placeholderAssistant,
+                    mode: 'video',
+                    cinemaScene: {
+                      ...scene,
+                      aspectRatio: scene.aspectRatio || videoAspectRatio,
+                    },
+                    proceduralVideo: fallbackSpec
+                      ? {
+                          ...fallbackSpec,
+                          aspectRatio: fallbackSpec.aspectRatio || videoAspectRatio,
+                          negativePrompt: fallbackSpec.negativePrompt || videoNegativePrompt,
+                        }
+                      : undefined,
+                    enhancedPrompt: enhancedVideoPrompt,
+                    aspectRatio: scene.aspectRatio || videoAspectRatio,
+                    imageSeed: scene.seed,
+                    videoEngineLabel: json.engineLabel || 'Vortex Cinema Engine',
+                    videoProgressText: undefined,
+                    content: '',
+                  }),
+                );
+                return;
               }
-              if (prepJson.aspectRatio === '9:16' || prepJson.aspectRatio === '16:9') {
-                videoAspectRatio = prepJson.aspectRatio;
+
+              if (json.kind === 'mp4' && json.videoUrl) {
+                setSessions((prev) =>
+                  upsertMessageInSessions(prev, targetSessionId, {
+                    ...placeholderAssistant,
+                    mode: 'video',
+                    generatedVideoUrl: json.videoUrl,
+                    enhancedPrompt: enhancedVideoPrompt,
+                    aspectRatio: videoAspectRatio,
+                    videoEngineLabel: json.engineLabel || 'Vortex Cinema Engine',
+                    videoProgressText: undefined,
+                    content: '',
+                  }),
+                );
+                return;
+              }
+
+              if (json.kind === 'photo_animation' && json.animatedPhotoUrl) {
+                setSessions((prev) =>
+                  upsertMessageInSessions(prev, targetSessionId, {
+                    ...placeholderAssistant,
+                    mode: 'video',
+                    animatedPhotoUrl: json.animatedPhotoUrl,
+                    animatedPhotoMotion: json.animatedPhotoMotion || 'zoom_in',
+                    enhancedPrompt: enhancedVideoPrompt,
+                    aspectRatio: videoAspectRatio,
+                    videoEngineLabel: json.engineLabel || 'Vortex Cinema Engine',
+                    videoProgressText: undefined,
+                    content: '',
+                  }),
+                );
+                return;
+              }
+
+              const spec = json.proceduralVideo;
+              if (spec) {
+                setSessions((prev) =>
+                  upsertMessageInSessions(prev, targetSessionId, {
+                    ...placeholderAssistant,
+                    mode: 'video',
+                    proceduralVideo: {
+                      ...spec,
+                      aspectRatio: spec.aspectRatio || videoAspectRatio,
+                      negativePrompt: spec.negativePrompt || videoNegativePrompt,
+                    },
+                    enhancedPrompt: enhancedVideoPrompt,
+                    aspectRatio: spec.aspectRatio || videoAspectRatio,
+                    imageSeed: spec.seed,
+                    videoEngineLabel: json.engineLabel || 'Vortex Cinema Engine',
+                    videoProgressText: undefined,
+                    content: '',
+                  }),
+                );
+                return;
               }
             }
           } catch (err) {
@@ -841,65 +1030,39 @@ export default function App() {
             }
           }
 
-          setSessions((prev) =>
-            upsertMessageInSessions(prev, targetSessionId, {
-              ...placeholderAssistant,
-              mode: 'video',
-              enhancedPrompt: enhancedVideoPrompt,
-              aspectRatio: videoAspectRatio,
-              negativePrompt: videoNegativePrompt,
-              videoProgressText:
-                '🎬 Vortex Cinema Studio: Directing 60fps animated scene...',
-            }),
-          );
+          // Graceful local fallback keeps animations playable even on transient disconnects
+          if (refPhotoDataUrl) {
+            setSessions((prev) =>
+              upsertMessageInSessions(prev, targetSessionId, {
+                ...placeholderAssistant,
+                mode: 'video',
+                animatedPhotoUrl: refPhotoDataUrl,
+                animatedPhotoMotion: 'zoom_in',
+                enhancedPrompt: enhancedVideoPrompt,
+                aspectRatio: videoAspectRatio,
+                videoEngineLabel: 'Vortex Cinema Engine',
+                videoProgressText: undefined,
+                content: '',
+              }),
+            );
+            return;
+          }
 
-          let videoSpec: ProceduralVideoSpec = buildFallbackProceduralVideoSpec(
+          const fallbackSpec: ProceduralVideoSpec = buildFallbackProceduralVideoSpec(
             cleanTopic,
             Date.now(),
             videoAspectRatio,
           );
-          try {
-            const res = await fetch('/api/video/director', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                prompt: userPromptText || cleanTopic,
-                enhancedPrompt: enhancedVideoPrompt,
-                aspectRatio: videoAspectRatio,
-              }),
-              signal: controller.signal,
-            });
-            if (res.ok) {
-              const json = (await res.json()) as ProceduralVideoSpec;
-              if (
-                json &&
-                json.backdropType &&
-                json.palette &&
-                Array.isArray(json.subtitles) &&
-                json.subtitles.length > 0
-              ) {
-                videoSpec = {
-                  ...json,
-                  aspectRatio: json.aspectRatio || videoAspectRatio,
-                  negativePrompt: json.negativePrompt || videoNegativePrompt,
-                };
-              }
-            }
-          } catch (err) {
-            if ((err as Error)?.name === 'AbortError') {
-              throw err;
-            }
-          }
-
           setSessions((prev) =>
             upsertMessageInSessions(prev, targetSessionId, {
               ...placeholderAssistant,
               mode: 'video',
               enhancedPrompt: enhancedVideoPrompt,
-              aspectRatio: videoSpec.aspectRatio || videoAspectRatio,
-              negativePrompt: videoSpec.negativePrompt || videoNegativePrompt,
-              proceduralVideo: videoSpec,
-              imageSeed: videoSpec.seed,
+              aspectRatio: fallbackSpec.aspectRatio || videoAspectRatio,
+              negativePrompt: fallbackSpec.negativePrompt || videoNegativePrompt,
+              proceduralVideo: fallbackSpec,
+              imageSeed: fallbackSpec.seed,
+              videoEngineLabel: 'Vortex Cinema Engine',
               videoProgressText: undefined,
               content: '',
             }),
@@ -918,7 +1081,20 @@ export default function App() {
             '1:1',
           );
           const imageNegativePrompt = DEFAULT_MEDIA_NEGATIVE_PROMPT;
-          const imageSeed = resolveSafeSeed(Date.now() || generateImageSeed());
+          const imageSeed = generateImageSeed();
+          const imageAttachments = (latestUserMessage?.attachments ?? []).filter(
+            (a) => a.kind === 'image' && Boolean(a.base64Data || a.previewUrl),
+          );
+          const toDataUrl = (att: AttachmentItem): string => {
+            if (att.base64Data) {
+              return att.base64Data.startsWith('data:image/')
+                ? att.base64Data
+                : `data:${att.mimeType || 'image/png'};base64,${att.base64Data}`;
+            }
+            return att.previewUrl || '';
+          };
+          const refDataUrls = imageAttachments.map(toDataUrl).filter(Boolean).slice(0, 2);
+          const isPicToPic = refDataUrls.length > 0;
 
           setSessions((prev) =>
             upsertMessageInSessions(prev, targetSessionId, {
@@ -927,37 +1103,81 @@ export default function App() {
               enhancedPrompt: rawImagePrompt,
               aspectRatio: imageAspectRatio,
               negativePrompt: imageNegativePrompt,
-              imageProgressText: 'Creating high-realism image...',
+              imageProgressText: isPicToPic
+                ? 'Editing photo with Vortex Vision Engine…'
+                : 'Creating HD image with Vortex Vision Engine…',
             }),
           );
 
-          const { enhancedPrompt } = await enhanceImagePromptViaDirector(rawImagePrompt, {
-            signal: controller.signal,
-          });
-
-          const primaryImageUrl = buildGptImageUrl(enhancedPrompt, imageSeed, imageAspectRatio);
-          const fallbackImageUrl = buildFluxRealismUrl(
-            enhancedPrompt,
-            resolveSafeSeed(imageSeed + 1),
-            imageAspectRatio,
-          );
-
-          setSessions((prev) =>
-            upsertMessageInSessions(prev, targetSessionId, {
-              ...placeholderAssistant,
-              mode: 'image',
-              enhancedPrompt,
-              negativePrompt: imageNegativePrompt,
+          try {
+            const chatImageBody: Record<string, unknown> = {
+              prompt: rawImagePrompt,
+              mode: isPicToPic ? 'edit' : 'generate',
               aspectRatio: imageAspectRatio,
-              imageSeed,
-              imageEngine: 'openai',
-              imageProgressText: 'Creating high-realism image...',
-              generatedImageUrl: primaryImageUrl,
-              fallbackImageUrl,
-              content: '',
-            }),
-          );
-          return;
+              enhancePrompt: true,
+            };
+            if (refDataUrls[0]) chatImageBody.input_image_0 = refDataUrls[0];
+            if (refDataUrls[1]) chatImageBody.input_image_1 = refDataUrls[1];
+
+            const imgRes = await fetch('/api/chat-image', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(chatImageBody),
+              signal: controller.signal,
+            });
+            const imgJson = (await imgRes.json().catch(() => ({}))) as {
+              imageUrl?: string;
+              enhancedPrompt?: string;
+              error?: string;
+            };
+
+            if (imgRes.ok && imgJson.imageUrl) {
+              setSessions((prev) =>
+                upsertMessageInSessions(prev, targetSessionId, {
+                  ...placeholderAssistant,
+                  mode: 'image',
+                  enhancedPrompt: imgJson.enhancedPrompt || rawImagePrompt,
+                  negativePrompt: imageNegativePrompt,
+                  aspectRatio: imageAspectRatio,
+                  imageSeed,
+                  imageEngine: 'flux',
+                  imageProgressText: undefined,
+                  generatedImageUrl: imgJson.imageUrl,
+                  originalImageUrl: isPicToPic ? refDataUrls[0] : undefined,
+                  content: '',
+                }),
+              );
+              return;
+            }
+
+            setSessions((prev) =>
+              upsertMessageInSessions(prev, targetSessionId, {
+                ...placeholderAssistant,
+                mode: 'image',
+                isError: true,
+                imageProgressText: undefined,
+                content:
+                  imgJson.error ||
+                  'Vortex Vision Engine is temporarily busy. Please try again in a moment.',
+              }),
+            );
+            return;
+          } catch (err) {
+            if ((err as Error)?.name === 'AbortError') {
+              throw err;
+            }
+            setSessions((prev) =>
+              upsertMessageInSessions(prev, targetSessionId, {
+                ...placeholderAssistant,
+                mode: 'image',
+                isError: true,
+                imageProgressText: undefined,
+                content:
+                  'Could not reach Vortex Vision Engine right now. Please retry in a moment.',
+              }),
+            );
+            return;
+          }
         }
 
         const payloadMessages = trimChatContext(historyMessages, MAX_CONTEXT_MESSAGES).map((m) => ({
@@ -1091,7 +1311,7 @@ export default function App() {
                   groundingMode = ev.groundingMode;
                   flushMessageUpdate();
                 } else if (ev.type === 'error') {
-                  throw new Error(ev.error || 'Gemini streaming error.');
+                  throw new Error(ev.error || 'Vortex response stream interrupted.');
                 }
               }
             }
@@ -1239,16 +1459,18 @@ export default function App() {
       );
       const studioImageOn = !overridePrompt && imageStudioEnabled;
       const studioVideoOn = !overridePrompt && videoStudioEnabled;
-      const autoImageEdit = detectImageEditIntent(lastUserText, hasAttachedImg, studioImageOn);
+      const autoAnimatePhoto = detectAnimatePhotoIntent(lastUserText, hasAttachedImg);
+      const autoImageEdit =
+        !autoAnimatePhoto && detectImageEditIntent(lastUserText, hasAttachedImg, studioImageOn);
       const autoVideo =
-        !autoImageEdit &&
-        !studioImageOn &&
-        !hasAttachedImg &&
-        detectVideoIntent(lastUserText, studioVideoOn);
+        autoAnimatePhoto ||
+        (!autoImageEdit &&
+          !studioImageOn &&
+          !hasAttachedImg &&
+          detectVideoIntent(lastUserText, studioVideoOn));
       const autoImage =
         !autoVideo &&
-        (autoImageEdit ||
-          (!hasAttachedImg && detectImageIntent(lastUserText, studioImageOn)));
+        (autoImageEdit || detectImageIntent(lastUserText, studioImageOn));
 
       await executePrompt({
         targetSessionId: sessionId,
@@ -1378,13 +1600,23 @@ export default function App() {
 
   const handleSelectWorkspace = useCallback(
     (nextView: WorkspaceView) => {
-      if (nextView === 'study') {
+      if (nextView === 'study' || nextView === 'code' || nextView === 'apps') {
         handleStopSpeaking();
       }
       setWorkspaceView(nextView);
     },
     [handleStopSpeaking],
   );
+
+  const handleTriggerCodeAdRefresh = useCallback(() => {
+    if (adsTemporarilyPaused) return;
+    const now = Date.now();
+    if (!isAdRefreshAllowed(lastAdRefreshAtRef.current, now, AD_REFRESH_COOLDOWN_MS)) {
+      return;
+    }
+    lastAdRefreshAtRef.current = now;
+    setAdRefreshSeq((seq) => seq + 1);
+  }, [adsTemporarilyPaused]);
 
   const handleStudySnapshotChange = useCallback(
     (studySessionId: string, snapshot: StudySessionSnapshot) => {
@@ -1393,6 +1625,28 @@ export default function App() {
       );
       setActiveStudySessionId(studySessionId);
       setActiveSessionId(studySessionId);
+    },
+    [],
+  );
+
+  const handleCodeSnapshotChange = useCallback(
+    (codeSessionId: string, snapshot: CodeSessionSnapshot) => {
+      setSessions((prev) =>
+        upsertCodeSessionInList(prev, { sessionId: codeSessionId, snapshot }),
+      );
+      setActiveCodeSessionId(codeSessionId);
+      setActiveSessionId(codeSessionId);
+    },
+    [],
+  );
+
+  const handleAppSnapshotChange = useCallback(
+    (appSessionId: string, snapshot: AppBuilderSessionSnapshot) => {
+      setSessions((prev) =>
+        upsertAppSessionInList(prev, { sessionId: appSessionId, snapshot }),
+      );
+      setActiveAppSessionId(appSessionId);
+      setActiveSessionId(appSessionId);
     },
     [],
   );
@@ -1406,6 +1660,24 @@ export default function App() {
     setWorkspaceView('study');
   }, [handleStopSpeaking]);
 
+  const handleStartNewCodeSession = useCallback(() => {
+    handleStopSpeaking();
+    setActiveCodeSessionId(null);
+    setActiveCodeSnapshot(null);
+    setActiveSessionId(null);
+    setCodeInstanceKey((k) => k + 1);
+    setWorkspaceView('code');
+  }, [handleStopSpeaking]);
+
+  const handleStartNewAppSession = useCallback(() => {
+    handleStopSpeaking();
+    setActiveAppSessionId(null);
+    setActiveAppSnapshot(null);
+    setActiveSessionId(null);
+    setAppInstanceKey((k) => k + 1);
+    setWorkspaceView('apps');
+  }, [handleStopSpeaking]);
+
   const handleSelectSession = useCallback(
     (id: string) => {
       handleStopSpeaking();
@@ -1416,6 +1688,16 @@ export default function App() {
         setActiveStudySnapshot(target.studySnapshot);
         setStudyInstanceKey((k) => k + 1);
         setWorkspaceView('study');
+      } else if (target?.kind === 'code' && target.codeSnapshot) {
+        setActiveCodeSessionId(id);
+        setActiveCodeSnapshot(target.codeSnapshot);
+        setCodeInstanceKey((k) => k + 1);
+        setWorkspaceView('code');
+      } else if (target?.kind === 'app' && target.appSnapshot) {
+        setActiveAppSessionId(id);
+        setActiveAppSnapshot(target.appSnapshot);
+        setAppInstanceKey((k) => k + 1);
+        setWorkspaceView('apps');
       } else {
         setWorkspaceView('chat');
       }
@@ -1428,7 +1710,14 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback((session: VortexAuthSession) => {
-    setAuthSession(session);
+    const cleanEmail = session.email.trim().toLowerCase();
+    if (!cleanEmail || cleanEmail === 'guest@vortex.local' || cleanEmail === 'guest@vortex.ai') {
+      return;
+    }
+    setAuthSession({
+      ...session,
+      email: cleanEmail,
+    });
   }, []);
 
   const handleLogout = useCallback(() => {
@@ -1462,9 +1751,13 @@ export default function App() {
         className="vortex-chat-ambient pointer-events-none absolute inset-0 z-0"
       />
 
-      {/* 3D Solar System Canvas (soothing & active on Welcome, Auth, and when kept in chat; smoothly fades & pauses in Clean Dark Mode or Live call) */}
+      {/* 3D Solar System Canvas (lazy-loaded & paused in Clean Dark Mode or Live call) */}
       <ModuleErrorBoundary name="3D Space" silent>
-        <GalaxyBackground isActive={(!authSession || isSpaceActive) && !liveModalOpen} />
+        <Suspense fallback={null}>
+          <GalaxyBackground
+            isActive={(!authSession || isSpaceActive) && !liveModalOpen && workspaceView !== 'apps'}
+          />
+        </Suspense>
       </ModuleErrorBoundary>
 
       {!authSession ? (
@@ -1516,7 +1809,15 @@ export default function App() {
             </span>
             {workspaceView === 'study' ? (
               <span className="hidden md:block truncate text-sm font-medium text-neutral-200 max-w-[320px]">
-                {activeSession?.kind === 'study' ? activeSession.title : '📚 Study Hub'}
+                {activeSession?.kind === 'study' ? activeSession.title : 'Study Hub'}
+              </span>
+            ) : workspaceView === 'code' ? (
+              <span className="hidden md:block truncate text-sm font-medium text-neutral-200 max-w-[320px]">
+                {activeSession?.kind === 'code' ? activeSession.title : 'Vortex Code'}
+              </span>
+            ) : workspaceView === 'apps' ? (
+              <span className="hidden md:block truncate text-sm font-medium text-neutral-200 max-w-[320px]">
+                {activeSession?.kind === 'app' ? activeSession.title : 'App Generator'}
               </span>
             ) : activeSession ? (
               <span className="hidden md:block truncate text-sm font-medium text-neutral-300 max-w-[320px]">
@@ -1597,38 +1898,71 @@ export default function App() {
                 />
               </Suspense>
             </ModuleErrorBoundary>
+          ) : workspaceView === 'code' ? (
+            <ModuleErrorBoundary name="Vortex Code" resetKeys={[workspaceView]}>
+              <Suspense
+                fallback={
+                  <div className="mx-auto flex min-h-[320px] max-w-4xl flex-col items-center justify-center gap-3 py-12 text-center">
+                    <Loader2 className="h-7 w-7 animate-spin text-sky-400" />
+                    <p className="text-sm font-medium text-neutral-300">
+                      Opening Vortex Code…
+                    </p>
+                  </div>
+                }
+              >
+                <VortexCodeHub
+                  key={codeInstanceKey}
+                  sessionId={activeCodeSessionId}
+                  initialSnapshot={activeCodeSnapshot}
+                  onSessionSnapshotChange={handleCodeSnapshotChange}
+                  onStartNewCodeSession={handleStartNewCodeSession}
+                  onTriggerAdRefresh={handleTriggerCodeAdRefresh}
+                />
+              </Suspense>
+            </ModuleErrorBoundary>
+          ) : workspaceView === 'apps' ? (
+            <ModuleErrorBoundary name="App Generator" resetKeys={[workspaceView]}>
+              <Suspense
+                fallback={
+                  <div className="mx-auto flex min-h-[320px] max-w-4xl flex-col items-center justify-center gap-3 py-12 text-center">
+                    <Loader2 className="h-7 w-7 animate-spin text-sky-400" />
+                    <p className="text-sm font-medium text-neutral-300">
+                      Opening App Studio…
+                    </p>
+                  </div>
+                }
+              >
+                <AppGeneratorHub
+                  key={appInstanceKey}
+                  sessionId={activeAppSessionId}
+                  initialSnapshot={activeAppSnapshot}
+                  onSessionSnapshotChange={handleAppSnapshotChange}
+                  onStartNewAppSession={handleStartNewAppSession}
+                  onTriggerAdRefresh={handleTriggerCodeAdRefresh}
+                />
+              </Suspense>
+            </ModuleErrorBoundary>
           ) : !activeSession || activeSession.messages.length === 0 ? (
             <div className="flex min-h-full items-center justify-center">
               <WelcomeScreen />
             </div>
           ) : (
             <ModuleErrorBoundary name="Vortex Chat" resetKeys={[activeSession.id]}>
-              <div className="mx-auto max-w-4xl space-y-6 py-6 sm:py-8">
-                {activeSession.messages.map((msg) => (
-                  <div key={msg.id} className="space-y-4">
-                    <ModuleErrorBoundary name="Message Card" compact resetKeys={[msg.id, msg.content.length]}>
-                      <MessageBubble
-                        message={msg}
-                        isStreaming={streamingMessageId === msg.id}
-                        isSpeaking={speakingMessageId === msg.id}
-                        is3DSpaceActive={isSpaceActive}
-                        isAnyGenerating={isGenerating}
-                        onToggleSpeak={handleToggleSpeak}
-                        onRegenerate={handleRegenerate}
-                        onChangeResponseLength={handleChangeResponseLength}
-                      />
-                    </ModuleErrorBoundary>
-                    {showFirstReplySpacePrompt &&
-                      firstAssistantMessage?.id === msg.id && (
-                        <SpacePermissionPrompt
-                          onKeep3DSpace={() => handleSpaceChoice(activeSession.id, 'keep')}
-                          onCleanDarkMode={() => handleSpaceChoice(activeSession.id, 'clean')}
-                        />
-                      )}
-                  </div>
-                ))}
-                <div ref={messagesEndRef} />
-              </div>
+              <ChatMessageList
+                sessionId={activeSession.id}
+                messages={activeSession.messages}
+                streamingMessageId={streamingMessageId}
+                speakingMessageId={speakingMessageId}
+                isSpaceActive={isSpaceActive}
+                isGenerating={isGenerating}
+                showFirstReplySpacePrompt={showFirstReplySpacePrompt}
+                firstAssistantMessageId={firstAssistantMessage?.id ?? null}
+                messagesEndRef={messagesEndRef}
+                onToggleSpeak={handleToggleSpeak}
+                onRegenerate={handleRegenerate}
+                onChangeResponseLength={handleChangeResponseLength}
+                onSpaceChoice={handleSpaceChoice}
+              />
             </ModuleErrorBoundary>
           )}
         </main>
@@ -1880,33 +2214,6 @@ export default function App() {
                           {webSearchEnabled ? 'ON' : 'OFF'}
                         </span>
                       </button>
-
-                      <div className="my-1 border-t border-white/10" />
-
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          const next = voiceLang === 'en-IN' ? 'hi-IN' : 'en-IN';
-                          setVoiceLang(next);
-                          if (isListening) {
-                            stopListening();
-                            startListening(next);
-                          }
-                        }}
-                        aria-label={`Switch speech language (currently ${
-                          voiceLang === 'en-IN' ? 'English' : 'Hindi'
-                        })`}
-                        className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-neutral-300 transition-all hover:bg-[#2563EB]/18 hover:text-white"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <span aria-hidden="true">🗣️</span>
-                          <span>Voice Language</span>
-                        </span>
-                        <span className="font-semibold text-sky-300">
-                          {voiceLang === 'en-IN' ? 'English' : 'Hindi'}
-                        </span>
-                      </button>
                     </div>
                   )}
                 </div>
@@ -1968,8 +2275,8 @@ export default function App() {
                         : 'Ask Vortex anything...'
                   }
                   aria-label="Prompt input"
-                  className={`max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[14px] sm:text-[15px] leading-snug text-white placeholder:text-neutral-400 placeholder:truncate focus:outline-none ${
-                    inputValue ? 'overflow-y-auto' : 'overflow-hidden whitespace-nowrap'
+                  className={`scrollbar-none max-h-32 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-[14px] sm:text-[15px] leading-snug text-white transition-[height] duration-100 ease-out placeholder:text-neutral-400 placeholder:truncate focus:outline-none ${
+                    inputValue ? '' : 'overflow-hidden whitespace-nowrap'
                   }`}
                 />
 

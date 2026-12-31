@@ -1,6 +1,6 @@
 import type { AttachmentItem } from './chat';
 
-export type WorkspaceView = 'chat' | 'study';
+export type WorkspaceView = 'chat' | 'study' | 'code' | 'apps';
 
 export type EducationBoard =
   | 'CBSE'
@@ -44,7 +44,7 @@ export type StudySubject =
   | 'Commerce / Accountancy / Economics'
   | 'Engineering / Medical / Law';
 
-export type StudyLanguage = 'English' | 'Hinglish' | 'Hindi';
+export type StudyLanguage = 'Auto' | 'English' | 'Hinglish' | 'Hindi';
 
 export type StudyTabId =
   | 'explainer'

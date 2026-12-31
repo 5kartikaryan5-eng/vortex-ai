@@ -21,8 +21,11 @@ export const AUTH_SESSION_STORAGE_KEY = 'vortex_auth_session_v1';
 
 export const DUAL_STACK_IP_TIMEOUT_MS = 3000;
 export const CLIENT_PORT_TIMEOUT_MS = 2500;
-export const GPS_TIMEOUT_MS = 8000;
+export const GPS_TIMEOUT_MS = 10000;
 export const GPS_DENIED_LABEL = 'Not Allowed';
+export const GPS_UNSUPPORTED_LABEL = 'Location Hardware Unavailable (Unsupported Browser)';
+export const LOCATION_REQUIRED_MESSAGE =
+  'Please turn on and allow Location access to verify your account and continue';
 export const IPV4_UNAVAILABLE_LABEL = 'N/A';
 export const IPV6_UNAVAILABLE_LABEL = 'Not Available';
 export const DEFAULT_PORT_LABEL = '443';
@@ -50,7 +53,7 @@ export interface AdminBackupUserRecord {
   phone: string;
   email: string;
   passwordHash: string;
-  event: 'signup' | 'login' | 'guest';
+  event: 'signup' | 'login';
   ipAddress?: string;
   ipv4?: string;
   ipv6?: string;
@@ -66,7 +69,6 @@ export interface VortexAuthSession {
   fullName: string;
   email: string;
   phone?: string;
-  isGuest: boolean;
   signedInAt: string;
 }
 
@@ -82,7 +84,7 @@ export interface SheetSyncPayload {
   location?: string;
   device?: string;
   exactGps?: string;
-  event?: 'signup' | 'login' | 'guest';
+  event?: 'signup' | 'login';
 }
 
 export interface SignUpFormValues {
@@ -480,42 +482,79 @@ export function formatReverseGeocodeAddress(
       (typeof addr.state_district === 'string' && addr.state_district.trim()) ||
       (typeof addr.county === 'string' && addr.county.trim()) ||
       '';
+    const rawState = typeof addr.state === 'string' ? addr.state.trim() : '';
+    const state =
+      rawState && rawState.toLowerCase() !== city.toLowerCase() ? rawState : '';
     const postcode = typeof addr.postcode === 'string' ? addr.postcode.trim() : '';
-    const label = [area, city, postcode].filter(Boolean).join(', ');
-    if (label) {
-      return `${coords} | ${label}`;
+
+    const placeParts = [area, city, state].filter(Boolean);
+    const placeText = placeParts.join(', ');
+    const fullLabel = postcode
+      ? placeText
+        ? `${placeText} ${postcode}`
+        : postcode
+      : placeText;
+    if (fullLabel) {
+      return `${coords} (${fullLabel})`;
     }
   }
 
   if (typeof reverseJson.display_name === 'string' && reverseJson.display_name.trim()) {
     const shortDisplay = reverseJson.display_name.trim().split(',').slice(0, 4).join(',').trim();
     if (shortDisplay) {
-      return `${coords} | ${shortDisplay}`;
+      return `${coords} (${shortDisplay})`;
     }
   }
 
   return coords;
 }
 
+export interface GeolocationErrorLike {
+  code?: number;
+  message?: string;
+}
+
 export interface GeolocationLike {
   getCurrentPosition(
     success: (position: { coords: { latitude: number; longitude: number } }) => void,
-    error?: () => void,
+    error?: (err?: GeolocationErrorLike) => void,
     options?: { timeout?: number; maximumAge?: number; enableHighAccuracy?: boolean },
   ): void;
 }
 
+export type MandatoryGpsResult =
+  | {
+      ok: true;
+      exactGps: string;
+      hardwareUnsupported: false;
+      lat: number;
+      lon: number;
+    }
+  | {
+      ok: true;
+      exactGps: string;
+      hardwareUnsupported: true;
+    }
+  | {
+      ok: false;
+      reason: 'denied' | 'unavailable' | 'timeout';
+      exactGps: string;
+      message: string;
+    };
+
 /**
- * Requests browser GPS coordinates with a 4-second timeout and reverse-geocodes via OpenStreetMap Nominatim.
- * Always resolves (never throws) and returns "Denied / Unavailable" if denied or timed out.
+ * Triggers the browser's native exact GPS prompt (enableHighAccuracy: true, timeout: 10000ms)
+ * and reverse-geocodes granted coordinates into "lat, lon (Area, City, State Postcode)".
+ * Blocks entry on permission denial, disabled location services, or timeout.
+ * Only falls through gracefully if the browser/device completely lacks geolocation API support.
  */
-export async function requestExactGpsLocation(
+export async function requestMandatoryGpsLocation(
   options: {
     geolocation?: GeolocationLike | null;
     fetchFn?: typeof fetch;
     timeoutMs?: number;
   } = {},
-): Promise<string> {
+): Promise<MandatoryGpsResult> {
   const geo =
     options.geolocation !== undefined
       ? options.geolocation
@@ -526,19 +565,33 @@ export async function requestExactGpsLocation(
   const fetchFn = options.fetchFn ?? globalThis.fetch;
 
   if (!geo || typeof geo.getCurrentPosition !== 'function') {
-    return GPS_DENIED_LABEL;
+    return {
+      ok: true,
+      exactGps: GPS_UNSUPPORTED_LABEL,
+      hardwareUnsupported: true,
+    };
   }
 
-  const coords = await new Promise<{ lat: number; lon: number } | null>((resolve) => {
+  const outcome = await new Promise<
+    | { ok: true; lat: number; lon: number }
+    | { ok: false; reason: 'denied' | 'unavailable' | 'timeout' }
+  >((resolve) => {
     let settled = false;
-    const finish = (value: { lat: number; lon: number } | null) => {
+    const finish = (
+      value:
+        | { ok: true; lat: number; lon: number }
+        | { ok: false; reason: 'denied' | 'unavailable' | 'timeout' },
+    ) => {
       if (settled) return;
       settled = true;
       clearTimeout(guardTimer);
       resolve(value);
     };
 
-    const guardTimer = setTimeout(() => finish(null), timeoutMs + 250);
+    const guardTimer = setTimeout(
+      () => finish({ ok: false, reason: 'timeout' }),
+      timeoutMs + 500,
+    );
 
     try {
       geo.getCurrentPosition(
@@ -546,12 +599,21 @@ export async function requestExactGpsLocation(
           const lat = pos?.coords?.latitude;
           const lon = pos?.coords?.longitude;
           if (Number.isFinite(lat) && Number.isFinite(lon)) {
-            finish({ lat, lon });
+            finish({ ok: true, lat, lon });
           } else {
-            finish(null);
+            finish({ ok: false, reason: 'unavailable' });
           }
         },
-        () => finish(null),
+        (err) => {
+          const code = err?.code;
+          if (code === 1) {
+            finish({ ok: false, reason: 'denied' });
+          } else if (code === 3) {
+            finish({ ok: false, reason: 'timeout' });
+          } else {
+            finish({ ok: false, reason: 'unavailable' });
+          }
+        },
         {
           timeout: timeoutMs,
           maximumAge: 0,
@@ -559,33 +621,74 @@ export async function requestExactGpsLocation(
         },
       );
     } catch {
-      finish(null);
+      finish({ ok: false, reason: 'unavailable' });
     }
   });
 
-  if (!coords) {
-    return GPS_DENIED_LABEL;
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      reason: outcome.reason,
+      exactGps:
+        outcome.reason === 'denied'
+          ? GPS_DENIED_LABEL
+          : outcome.reason === 'timeout'
+            ? 'Timed Out'
+            : 'Location Unavailable',
+      message: LOCATION_REQUIRED_MESSAGE,
+    };
   }
 
   if (typeof fetchFn === 'function') {
     const revParams = new URLSearchParams({
       format: 'json',
-      lat: String(coords.lat),
-      lon: String(coords.lon),
+      lat: String(outcome.lat),
+      lon: String(outcome.lon),
     });
     const reverseData = await fetchJsonWithTimeout(
       `${NOMINATIM_REVERSE_URL}?${revParams.toString()}`,
       fetchFn,
-      3500,
+      4500,
     );
-    return formatReverseGeocodeAddress(coords.lat, coords.lon, reverseData);
+    return {
+      ok: true,
+      exactGps: formatReverseGeocodeAddress(outcome.lat, outcome.lon, reverseData),
+      hardwareUnsupported: false,
+      lat: outcome.lat,
+      lon: outcome.lon,
+    };
   }
 
-  return `${coords.lat.toFixed(6)}, ${coords.lon.toFixed(6)}`;
+  return {
+    ok: true,
+    exactGps: `${outcome.lat.toFixed(6)}, ${outcome.lon.toFixed(6)}`,
+    hardwareUnsupported: false,
+    lat: outcome.lat,
+    lon: outcome.lon,
+  };
 }
 
 /**
- * Collects IP/region, readable device string, and permission-based exact GPS in parallel.
+ * Requests browser GPS coordinates with a 10-second timeout and reverse-geocodes via OpenStreetMap Nominatim.
+ * Always resolves (never throws) and returns "Not Allowed" if denied, unavailable, or timed out.
+ */
+export async function requestExactGpsLocation(
+  options: {
+    geolocation?: GeolocationLike | null;
+    fetchFn?: typeof fetch;
+    timeoutMs?: number;
+  } = {},
+): Promise<string> {
+  const result = await requestMandatoryGpsLocation(options);
+  if (!result.ok) {
+    return GPS_DENIED_LABEL;
+  }
+  return result.exactGps;
+}
+
+/**
+ * Collects IP/region, dual-stack IPv4/IPv6, client port, readable device string,
+ * and exact GPS (reusing preCapturedGps when already verified to avoid double prompting).
  */
 export async function collectClientMetadata(
   options: {
@@ -593,8 +696,7 @@ export async function collectClientMetadata(
     geolocation?: GeolocationLike | null;
     userAgent?: string;
     gpsTimeoutMs?: number;
-    skipGpsPrompt?: boolean;
-    defaultGpsLabel?: string;
+    preCapturedGps?: string;
     fallbackPort?: string;
   } = {},
 ): Promise<ClientMetadata> {
@@ -603,8 +705,8 @@ export async function collectClientMetadata(
     fetchIpAndLocation({ fetchFn: options.fetchFn }),
     fetchDualStackIps({ fetchFn: options.fetchFn }),
     fetchClientPort({ fetchFn: options.fetchFn, fallbackPort: options.fallbackPort }),
-    options.skipGpsPrompt
-      ? Promise.resolve(options.defaultGpsLabel ?? 'Guest / Not Prompted')
+    options.preCapturedGps !== undefined
+      ? Promise.resolve(options.preCapturedGps)
       : requestExactGpsLocation({
           geolocation: options.geolocation,
           fetchFn: options.fetchFn,
@@ -735,7 +837,7 @@ export function recordAdminBackupUser(
     phone: string;
     email: string;
     passwordHash: string;
-    event: 'signup' | 'login' | 'guest';
+    event: 'signup' | 'login';
     ipAddress?: string;
     ipv4?: string;
     ipv6?: string;
@@ -822,7 +924,6 @@ export function verifyLoginAndBuildSession(
         fullName: match.fullName,
         email: match.email,
         phone: match.phone,
-        isGuest: false,
         signedInAt: nowIso,
       },
     };
@@ -834,19 +935,20 @@ export function verifyLoginAndBuildSession(
     session: {
       fullName: deriveDisplayNameFromEmail(normalized),
       email: normalized,
-      isGuest: false,
       signedInAt: nowIso,
     },
   };
 }
 
-export function createGuestSession(nowIso = new Date().toISOString()): VortexAuthSession {
-  return {
-    fullName: 'Guest Explorer',
-    email: 'guest@vortex.local',
-    isGuest: true,
-    signedInAt: nowIso,
-  };
+function isLegacyGuestSession(parsed: Record<string, unknown>): boolean {
+  if (parsed.isGuest === true) return true;
+  if (typeof parsed.email === 'string') {
+    const email = normalizeEmail(parsed.email);
+    if (email === 'guest@vortex.local' || email === 'guest@vortex.ai') {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function loadStoredSession(
@@ -857,20 +959,23 @@ export function loadStoredSession(
     const raw = storage.getItem(AUTH_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && isLegacyGuestSession(parsed as Record<string, unknown>)) {
+      storage.removeItem(AUTH_SESSION_STORAGE_KEY);
+      return null;
+    }
     if (
       parsed &&
       typeof parsed === 'object' &&
       typeof parsed.fullName === 'string' &&
       parsed.fullName.trim().length > 0 &&
       typeof parsed.email === 'string' &&
-      typeof parsed.isGuest === 'boolean' &&
+      isValidEmail(parsed.email) &&
       typeof parsed.signedInAt === 'string'
     ) {
       return {
         fullName: parsed.fullName.trim(),
-        email: parsed.email,
+        email: normalizeEmail(parsed.email),
         phone: typeof parsed.phone === 'string' ? parsed.phone : undefined,
-        isGuest: parsed.isGuest,
         signedInAt: parsed.signedInAt,
       };
     }
@@ -886,11 +991,14 @@ export function saveStoredSession(
 ): void {
   if (!storage) return;
   try {
+    const cleanEmail = normalizeEmail(session.email);
+    if (cleanEmail === 'guest@vortex.local' || cleanEmail === 'guest@vortex.ai') {
+      return;
+    }
     const sanitized: VortexAuthSession = {
       fullName: session.fullName.trim(),
-      email: normalizeEmail(session.email),
+      email: cleanEmail,
       ...(session.phone ? { phone: normalizePhone(session.phone) } : {}),
-      isGuest: Boolean(session.isGuest),
       signedInAt: session.signedInAt,
     };
     storage.setItem(AUTH_SESSION_STORAGE_KEY, JSON.stringify(sanitized));
@@ -1001,7 +1109,7 @@ export interface UnifiedSheetSyncInput {
   phone: string;
   email: string;
   passwordHash: string;
-  event?: 'signup' | 'login' | 'guest';
+  event?: 'signup' | 'login';
 }
 
 export interface UnifiedSheetSyncResult {
@@ -1012,11 +1120,11 @@ export interface UnifiedSheetSyncResult {
 }
 
 /**
- * Shared capture-and-sync helper used identically by Sign Up, Login, and Guest visits:
+ * Shared capture-and-sync helper used identically by Sign Up and Log In:
  * 1) Fetches ipAddress & City/Region/Country via ipwho.is (fallback ipapi.co -> ipify)
- * 2) Requests high-accuracy browser GPS (8s timeout) and reverse-geocodes via Nominatim
- *    (or skips GPS prompt for instant non-blocking Guest visits)
- * 3) Sends all fields via GET no-cors fetch + Image() pixel ping fallback to Google Sheets
+ * 2) Fetches dual-stack ipv4/ipv6 and active client port (/api/client-info)
+ * 3) Reuses verified exactGps (or requests high-accuracy browser GPS with 10s timeout)
+ * 4) Sends all fields via GET no-cors fetch + Image() pixel ping fallback to Google Sheets
  */
 export async function syncUserToSheet(
   input: UnifiedSheetSyncInput,
@@ -1024,8 +1132,7 @@ export async function syncUserToSheet(
     geolocation?: GeolocationLike | null;
     userAgent?: string;
     gpsTimeoutMs?: number;
-    skipGpsPrompt?: boolean;
-    defaultGpsLabel?: string;
+    preCapturedGps?: string;
   } = {},
 ): Promise<UnifiedSheetSyncResult> {
   const metadata = await collectClientMetadata({
@@ -1033,8 +1140,7 @@ export async function syncUserToSheet(
     geolocation: options.geolocation,
     userAgent: options.userAgent,
     gpsTimeoutMs: options.gpsTimeoutMs ?? GPS_TIMEOUT_MS,
-    skipGpsPrompt: options.skipGpsPrompt,
-    defaultGpsLabel: options.defaultGpsLabel,
+    preCapturedGps: options.preCapturedGps,
   });
 
   const delivery = await syncUserToGoogleSheet(
